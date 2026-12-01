@@ -548,8 +548,13 @@ class FirewallToggle(Base):
             autostart=lambda: [],
             disable_autostart=lambda _id: {'ok': True},
         )
+        self.readiness_calls = []
+        self.readiness_result = {'ok': True, 'ready': True, 'issues': [], 'commands': []}
         self.api._firewall = types.SimpleNamespace(
             set_default_outbound=lambda action: self.fw_calls.append(action) or {'ok': True, 'action': action},
+            inspect_block_readiness=lambda profile, find_tun, known_cores=(): (
+                self.readiness_calls.append((profile, find_tun, known_cores)) or self.readiness_result
+            ),
         )
 
     def test_allow_closes_claude_first_and_verifies_it_stopped(self):
@@ -609,6 +614,16 @@ class FirewallToggle(Base):
         self.assertTrue(busy['busy'])
         release.set()
         worker.join(2)
+
+    def test_firewall_block_readiness_delegates_with_profile_and_tun_matcher(self):
+        self.readiness_result = {'ok': True, 'ready': False, 'issues': [{'code': 'TUN_OUTBOUND_RULE_MISSING', 'text': 'missing'}], 'commands': ['cmd']}
+        res = self.api.firewall_block_readiness()
+        self.assertEqual(res, self.readiness_result)
+        self.assertEqual(len(self.readiness_calls), 1)
+        profile, find_tun, known_cores = self.readiness_calls[0]
+        self.assertEqual(profile, web.engine.proxy_profile(self.cfg))
+        self.assertIs(find_tun, web.engine.find_tun_adapters)
+        self.assertEqual(known_cores, web.engine.KNOWN_CORES)
 
     def test_failed_download_keeps_ccguard_running(self):
         closed = []

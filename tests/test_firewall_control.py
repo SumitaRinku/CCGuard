@@ -1,5 +1,6 @@
-"""Windows Firewall default outbound toggle: pure command/error logic with fakes."""
+"""Windows Firewall default outbound toggle: pure command/error/readiness logic with fakes."""
 import importlib
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -20,6 +21,15 @@ class Command(unittest.TestCase):
         for bad in ('allow', 'block', 'Allow; calc', '', None):
             with self.assertRaises(fw.FirewallError, msg=bad):
                 fw.command(bad)
+
+    def test_readiness_probe_command_is_read_only_and_strips_paths(self):
+        argv = fw.readiness_probe_command()
+        self.assertEqual(argv[0], 'powershell.exe')
+        script = argv[-1]
+        self.assertIn('HNetCfg.FwPolicy2', script)
+        self.assertIn('GetFileName', script)
+        self.assertNotIn('Set-NetFirewall', script)
+        self.assertNotIn('-Verb RunAs', script)
 
 
 class SetDefaultOutbound(unittest.TestCase):
@@ -51,6 +61,121 @@ class SetDefaultOutbound(unittest.TestCase):
 
         with self.assertRaises(fw.FirewallError):
             fw.set_default_outbound('Allow', run=slow, system='Windows')
+
+
+class BlockReadiness(unittest.TestCase):
+    @staticmethod
+    def _find_tun(profile, adapters):
+        return [a for a in adapters if 'flclash' in str(a.get('Name', '')).lower()]
+
+    def test_ready_via_core_and_tun_interface_rule(self):
+        probe = {
+            'active_profiles': 4,
+            'excluded': {'1': [], '2': [], '4': []},
+            'rules': [
+                {'profiles': 4, 'app': 'FlClashCore.exe', 'interfaces': [], 'remote': '*'},
+                {'profiles': 7, 'app': '', 'interfaces': ['FlClash'], 'remote': '*'},
+            ],
+        }
+        res = fw.evaluate_block_readiness(probe, ['FlClashCore'], tun_name='FlClash', running_cores=['FlClashCore'])
+        self.assertTrue(res['ok'])
+        self.assertTrue(res['ready'])
+        self.assertTrue(res['core_rule_ok'])
+        self.assertTrue(res['tun_rule_ok'])
+        self.assertFalse(res['claude_bypass_rule'])
+        self.assertEqual(res['issues'], [])
+        self.assertEqual(res['commands'], [])
+
+    def test_ready_via_excluded_interfaces_and_flags_claude_bypass(self):
+        probe = {
+            'active_profiles': 6,  # Private (2) + Public (4)
+            'excluded': {'1': [], '2': ['FlClash'], '4': ['FlClash']},
+            'rules': [
+                {'profiles': 2147483647, 'app': 'FlClashCore.exe', 'interfaces': [], 'remote': '*'},
+                {'profiles': 2147483647, 'app': 'claude.exe', 'interfaces': [], 'remote': '*'},
+            ],
+        }
+        res = fw.evaluate_block_readiness(probe, ['FlClashCore'], tun_name='FlClash', running_cores=['FlClashCore'])
+        self.assertTrue(res['ready'])
+        self.assertTrue(res['tun_rule_ok'])
+        self.assertTrue(res['claude_bypass_rule'])
+
+    def test_missing_core_and_tun_rules_produce_issues_and_commands(self):
+        probe = {'active_profiles': 4, 'excluded': {'1': [], '2': [], '4': []}, 'rules': []}
+        res = fw.evaluate_block_readiness(probe, ['FlClashCore', 'FlClash'], tun_name='FlClash', running_cores=['FlClashCore'])
+        self.assertFalse(res['ready'])
+        self.assertFalse(res['core_rule_ok'])
+        self.assertFalse(res['tun_rule_ok'])
+        self.assertEqual([i['code'] for i in res['issues']], ['CORE_OUTBOUND_RULE_MISSING', 'TUN_OUTBOUND_RULE_MISSING'])
+        self.assertEqual(len(res['commands']), 2)
+        self.assertIn('<FlClashCore.exe 完整路径>', res['commands'][0])
+        self.assertIn("-InterfaceAlias 'FlClash'", res['commands'][1])
+
+    def test_profile_mismatch_and_narrow_tun_filters_are_rejected(self):
+        probe = {
+            'active_profiles': 4,  # Public active
+            'excluded': {'1': [], '2': ['FlClash'], '4': []},
+            'rules': [
+                {'profiles': 2, 'app': 'FlClashCore.exe', 'interfaces': [], 'remote': '*'},   # Private only
+                {'profiles': 7, 'app': 'other.exe', 'interfaces': ['FlClash'], 'remote': '*'}, # Restricted to app
+                {'profiles': 7, 'app': '', 'interfaces': ['FlClash'], 'remote': '1.2.3.4'},    # Restricted remote IP
+            ],
+        }
+        res = fw.evaluate_block_readiness(probe, ['FlClashCore'], tun_name='FlClash', running_cores=['FlClashCore'])
+        self.assertFalse(res['ready'])
+        self.assertEqual([i['code'] for i in res['issues']],
+                         ['CORE_OUTBOUND_RULE_PROFILE_MISMATCH', 'TUN_OUTBOUND_RULE_MISSING'])
+
+        probe_partial_tun = {
+            'active_profiles': 4,
+            'excluded': {},
+            'rules': [{'profiles': 2, 'app': '', 'interfaces': ['FlClash'], 'remote': '*'}],
+        }
+        res2 = fw.evaluate_block_readiness(probe_partial_tun, ['FlClashCore'], tun_name='FlClash')
+        self.assertIn('TUN_OUTBOUND_RULE_PROFILE_MISMATCH', [i['code'] for i in res2['issues']])
+
+    def test_missing_runtime_core_and_down_tun(self):
+        probe = {
+            'active_profiles': 4,
+            'excluded': {},
+            'rules': [
+                {'profiles': 7, 'app': 'FlClashCore.exe', 'interfaces': [], 'remote': '*'},
+                {'profiles': 7, 'app': '', 'interfaces': ['FlClash'], 'remote': '*'},
+            ],
+        }
+        res = fw.evaluate_block_readiness(probe, ['FlClashCore'], tun_name='FlClash', tun_up=False, proxy_core_running=False)
+        self.assertFalse(res['ready'])
+        self.assertEqual([i['code'] for i in res['issues']], ['PROXY_CORE_NOT_RUNNING', 'TUN_NOT_UP'])
+        self.assertEqual(res['commands'], [])
+
+    def test_inspect_block_readiness_handles_errors_and_single_element_shapes(self):
+        bad_non_win = fw.inspect_block_readiness({}, self._find_tun, system='Linux')
+        self.assertFalse(bad_non_win['ok'])
+        bad_rc = fw.inspect_block_readiness({}, self._find_tun, run=lambda a, **k: subprocess.CompletedProcess(a, 1, ''), system='Windows')
+        self.assertFalse(bad_rc['ok'])
+        bad_json = fw.inspect_block_readiness({}, self._find_tun, run=lambda a, **k: subprocess.CompletedProcess(a, 0, '{'), system='Windows')
+        self.assertFalse(bad_json['ok'])
+        def boom(*_a, **_k):
+            raise subprocess.TimeoutExpired(['powershell.exe'], 20)
+        bad_timeout = fw.inspect_block_readiness({}, self._find_tun, run=boom, system='Windows')
+        self.assertFalse(bad_timeout['ok'])
+
+        payload = {
+            'active_profiles': 4,
+            'excluded': {'4': 'FlClash'},
+            'rules': {'profiles': 7, 'app': 'FlClashCore.exe', 'interfaces': None, 'remote': '*'},
+            'processes': 'FlClashCore',
+            'adapters': {'Name': 'FlClash', 'InterfaceDescription': 'Meta Tunnel', 'Status': 'Up'},
+        }
+        ok = fw.inspect_block_readiness(
+            {'process_names': ['FlClashCore'], 'tun_adapter': 'auto'},
+            self._find_tun,
+            run=lambda a, **k: subprocess.CompletedProcess(a, 0, json.dumps(payload)),
+            system='Windows',
+        )
+        self.assertTrue(ok['ok'])
+        self.assertTrue(ok['ready'])
+        self.assertEqual(ok['tun_name'], 'FlClash')
 
 
 if __name__ == '__main__':

@@ -177,6 +177,43 @@ function firewallActionView(rows) {
   return { action: null, text: '', primary: false };
 }
 
+function firewallBlockPrompt(readiness) {
+  const bypassTip = '提示：检测到不限网卡的 Claude 出站放行规则，建议在 Windows 防火墙出站规则中禁用，避免断开代理后 Claude 直连。';
+  if (!readiness || !readiness.ok) {
+    return {
+      title: '无法确认放行规则，仍要恢复出站阻止？',
+      text: '未能读取本机出站放行规则。若未为代理核心与 TUN 网卡配置出站放行规则，恢复默认阻止后本机将断网。',
+      okText: '仍要恢复阻止',
+      items: readiness && readiness.error ? [readiness.error] : [],
+      commands: '',
+      danger: true,
+    };
+  }
+  if (readiness.ready) {
+    return {
+      title: '恢复防火墙默认出站阻止？',
+      text: '已确认代理核心、TUN 网卡及配套出站放行规则就绪。将弹出管理员授权把默认出站改回阻止。',
+      okText: '恢复阻止',
+      items: readiness.claude_bypass_rule ? [bypassTip] : [],
+      commands: '',
+      danger: false,
+    };
+  }
+  const missingRules = !readiness.core_rule_ok || !readiness.tun_rule_ok;
+  const items = (readiness.issues || []).map(item => item.text);
+  if (readiness.claude_bypass_rule) items.push(bypassTip);
+  return {
+    title: missingRules ? '缺少放行规则，恢复阻止后将断网' : '代理或 TUN 未就绪，恢复阻止后将断网',
+    text: missingRules
+      ? 'Windows 防火墙默认阻止出站采用白名单机制，当前缺少以下条件，直接恢复阻止即使开着代理也会断网：'
+      : '当前缺少以下条件，直接恢复默认出站阻止将导致本机断网：',
+    okText: '仍要恢复阻止',
+    items,
+    commands: (readiness.commands || []).join('\n\n'),
+    danger: true,
+  };
+}
+
 function mergeLog(rows, delta, limit) {
   const merged = delta.rebuild ? delta.rows.slice() : rows.concat(delta.rows);
   return merged.length > limit ? merged.slice(merged.length - limit) : merged;
@@ -441,17 +478,35 @@ function bind() {
     }
   }
 
-  function confirmAction(title, text, ok) {
+  function confirmAction(title, text, ok, opts = {}) {
     const dialog = $('confirm-dialog');
+    const items = Array.isArray(opts.items) ? opts.items.filter(Boolean) : [];
+    const commands = typeof opts.commands === 'string' ? opts.commands : '';
+    const danger = Boolean(opts.danger);
     $('confirm-title').textContent = title;
     $('confirm-text').textContent = text;
+    const list = $('confirm-list');
+    list.textContent = '';
+    for (const entry of items) {
+      const li = document.createElement('li');
+      li.textContent = entry;
+      list.append(li);
+    }
+    list.hidden = !items.length;
+    $('confirm-cmd').textContent = commands;
+    $('confirm-cmd-box').hidden = !commands;
+    $('confirm-copy').onclick = () => copyToClipboard(commands, '已复制放行命令');
+    dialog.classList.toggle('wide', Boolean(commands));
+    $('confirm-cancel').className = danger ? 'btn primary' : 'btn';
+    $('confirm-ok').className = danger ? 'btn danger' : 'btn primary';
     $('confirm-ok').textContent = ok;
     return new Promise(resolve => {
-      for (const button of dialog.querySelectorAll('button')) {
+      for (const button of dialog.querySelectorAll('.dialog-actions button')) {
         button.onclick = () => { dialog.close(); resolve(button.value === 'ok'); };
       }
       dialog.oncancel = () => resolve(false);
       dialog.showModal();
+      if (danger) $('confirm-cancel').focus();
     });
   }
 
@@ -774,24 +829,33 @@ function bind() {
   $('fw-toggle').onclick = async () => {
     if (fwBusy || !fwAction) return;
     const action = fwAction;
-    const running = !!(lastClaudeState && lastClaudeState.running);
-    const ok = action === 'allow'
-      ? await confirmAction(
+    const fwBtn = $('fw-toggle');
+    fwBusy = true;
+    fwBtn.disabled = true;
+    try {
+      let ok = false;
+      if (action === 'allow') {
+        const running = !!(lastClaudeState && lastClaudeState.running);
+        ok = await confirmAction(
           '暂时放行防火墙出站？',
           running
             ? '会先关闭正在运行的 Claude（含后台进程与服务），再弹出管理员授权把默认出站改为允许。请同时确认浏览器没有打开 claude.ai，用完后再点“恢复出站阻止”。'
             : '当前未检测到 Claude 运行，将弹出管理员授权把默认出站改为允许。请同时确认浏览器没有打开 claude.ai，用完后再点“恢复出站阻止”。',
-          '暂时放行')
-      : await confirmAction(
-          '恢复防火墙默认出站阻止？',
-          '将弹出管理员授权把默认出站改回阻止。请确认代理客户端与 TUN 已重新开启，否则本机将断网。',
-          '恢复阻止');
-    if (!ok) return;
-    fwBusy = true;
-    const fwBtn = $('fw-toggle');
-    fwBtn.disabled = true;
-    fwBtn.textContent = '授权中…';
-    try {
+          '暂时放行');
+      } else {
+        fwBtn.textContent = '检查中…';
+        let readiness;
+        try {
+          readiness = await api().firewall_block_readiness();
+        } catch (_) {
+          readiness = { ok: false };
+        }
+        fwBtn.textContent = '恢复出站阻止';
+        const prompt = firewallBlockPrompt(readiness);
+        ok = await confirmAction(prompt.title, prompt.text, prompt.okText, prompt);
+      }
+      if (!ok) return;
+      fwBtn.textContent = '授权中…';
       await act(action === 'allow' ? api().allow_firewall_outbound() : api().block_firewall_outbound());
       await api().refresh();
     } finally {
@@ -857,7 +921,7 @@ function bind() {
     }
   });
   document.addEventListener('contextmenu', event => {
-    if (!event.target.closest('.log, .drawer, input')) event.preventDefault();
+    if (!event.target.closest('.log, .drawer, input, .confirm-cmd')) event.preventDefault();
   });
 
   window.CCGuard = { askClose, select, openDrawer, closeDrawer, renderScore };
@@ -875,7 +939,7 @@ function bind() {
 }
 
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { stateClass, pageTitle, PAGE_TITLES, subtitleText, barBlocks, codeParts, clock, scoreView, tzView, zoneOffset, updateView, claudeView, checklistSummary, leakRiskView, firewallActionView, checkClass, mergeLog, logLine, base64ToBytes, LOG_LIMIT };
+  module.exports = { stateClass, pageTitle, PAGE_TITLES, subtitleText, barBlocks, codeParts, clock, scoreView, tzView, zoneOffset, updateView, claudeView, checklistSummary, leakRiskView, firewallActionView, firewallBlockPrompt, checkClass, mergeLog, logLine, base64ToBytes, LOG_LIMIT };
 } else if (typeof window !== 'undefined') {
   if (window.pywebview && window.pywebview.api) bind();
   else window.addEventListener('pywebviewready', bind, { once: true });

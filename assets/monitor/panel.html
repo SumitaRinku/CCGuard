@@ -249,8 +249,16 @@
 <dialog id="confirm-dialog">
   <h3 id="confirm-title"></h3>
   <p id="confirm-text" class="confirm-text"></p>
+  <ul id="confirm-list" class="confirm-list" hidden></ul>
+  <div id="confirm-cmd-box" class="confirm-cmd-box" hidden>
+    <div class="confirm-cmd-head">
+      <span>管理员 PowerShell 放行命令（需替换核心路径）</span>
+      <button id="confirm-copy" class="link" type="button">复制命令</button>
+    </div>
+    <pre id="confirm-cmd" class="confirm-cmd"></pre>
+  </div>
   <div class="dialog-actions">
-    <button class="btn" value="cancel" type="button">取消</button>
+    <button id="confirm-cancel" class="btn" value="cancel" type="button">取消</button>
     <button id="confirm-ok" class="btn primary" value="ok" type="button"></button>
   </div>
 </dialog>

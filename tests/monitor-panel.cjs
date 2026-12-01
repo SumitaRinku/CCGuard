@@ -116,6 +116,42 @@ assert.deepEqual(
   panel.firewallActionView([{ id: 'firewall_block', state: 'unknown', code: 'FIREWALL_QUERY_UNAVAILABLE' }]),
   { action: null, text: '', primary: false });
 
+const readyPrompt = panel.firewallBlockPrompt({ ok: true, ready: true, claude_bypass_rule: false });
+assert.equal(readyPrompt.danger, false);
+assert.equal(readyPrompt.okText, '恢复阻止');
+assert.deepEqual(readyPrompt.items, []);
+assert.equal(readyPrompt.commands, '');
+
+const bypassPrompt = panel.firewallBlockPrompt({ ok: true, ready: true, claude_bypass_rule: true });
+assert.equal(bypassPrompt.danger, false);
+assert.equal(bypassPrompt.items.length, 1);
+assert.match(bypassPrompt.items[0], /Claude/);
+
+const missingRulePrompt = panel.firewallBlockPrompt({
+  ok: true, ready: false, core_rule_ok: false, tun_rule_ok: false, claude_bypass_rule: true,
+  issues: [{ code: 'CORE_OUTBOUND_RULE_MISSING', text: '缺少核心规则' }],
+  commands: ['cmd1', 'cmd2'],
+});
+assert.equal(missingRulePrompt.danger, true);
+assert.match(missingRulePrompt.title, /缺少放行规则/);
+assert.equal(missingRulePrompt.okText, '仍要恢复阻止');
+assert.equal(missingRulePrompt.items.length, 2);
+assert.equal(missingRulePrompt.commands, 'cmd1\n\ncmd2');
+
+const downPrompt = panel.firewallBlockPrompt({
+  ok: true, ready: false, core_rule_ok: true, tun_rule_ok: true, claude_bypass_rule: false,
+  issues: [{ code: 'PROXY_CORE_NOT_RUNNING', text: '核心未运行' }],
+  commands: [],
+});
+assert.equal(downPrompt.danger, true);
+assert.match(downPrompt.title, /代理或 TUN 未就绪/);
+assert.equal(downPrompt.commands, '');
+
+const errPrompt = panel.firewallBlockPrompt({ ok: false, error: '读取失败' });
+assert.equal(errPrompt.danger, true);
+assert.deepEqual(errPrompt.items, ['读取失败']);
+assert.equal(errPrompt.okText, '仍要恢复阻止');
+
 assert.equal(panel.logLine({time: '12:00:00', kind: '状态', text: 'x'}), '12:00:00  [状态]  x');
 assert.deepEqual(Array.from(panel.base64ToBytes(Buffer.from([0, 1, 254, 255]).toString('base64'))), [0, 1, 254, 255]);
 assert.equal(panel.LOG_LIMIT, 300);

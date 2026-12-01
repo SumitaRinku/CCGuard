@@ -618,6 +618,12 @@ class PanelApi:
         finally:
             self._fw_lock.release()
 
+    def firewall_block_readiness(self):
+        """Read-only check whether proxy core and TUN outbound allow rules are ready for Block."""
+        profile = engine.proxy_profile(self._cfg)
+        return self._firewall.inspect_block_readiness(
+            profile, engine.find_tun_adapters, known_cores=engine.KNOWN_CORES)
+
     def autostart_status(self):
         try:
             return {'enabled': bool(self._autostart['status']().get('enabled'))}
