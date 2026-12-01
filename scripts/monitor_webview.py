@@ -17,6 +17,7 @@ import monitor_gui as shared
 import app_update
 import claude_app
 import claude_code_guide
+import firewall_control
 import ip_score
 import monitor_guide
 import monitor_history
@@ -157,10 +158,12 @@ class PanelApi:
     def __init__(self, cfg, config_path, store, tray_alive=lambda: False, autostart=None,
                  open_file=None, clock=time.time, history=None, screen=None,
                  score_check=None, open_url=None, update_check=None, claude=None, prefs_path=None,
-                 frozen=None, download=None, start_install=None):
+                 frozen=None, download=None, start_install=None, firewall=None):
         self._cfg = cfg
         self._claude = claude or claude_app
         self._claude_state = None
+        self._firewall = firewall or firewall_control
+        self._fw_lock = threading.Lock()
         self._prefs_path = Path(prefs_path) if prefs_path else app_update.prefs_path(config_path)
         self._frozen = engine.FROZEN if frozen is None else frozen
         self._download = download or app_update.download_installer
@@ -572,6 +575,48 @@ class PanelApi:
     def refresh(self):
         started = self._store.refresh_async()
         return {'ok': started, 'message': '已触发一次采集' if started else '上一次采集尚未完成'}
+
+    def _set_firewall_outbound(self, action, log_text, log_level, ok_message):
+        try:
+            self._firewall.set_default_outbound(action)
+        except firewall_control.FirewallCancelledError as error:
+            return {'ok': False, 'cancelled': True, 'message': str(error)}
+        except firewall_control.FirewallError as error:
+            return {'ok': False, 'message': str(error)}
+        self._note('防火墙', log_text, log_level)
+        self._store.refresh_async()
+        return {'ok': True, 'action': action.lower(), 'message': ok_message}
+
+    def allow_firewall_outbound(self):
+        """Close Claude first, re-verify it stopped, then temporarily set default outbound to Allow."""
+        if not self._fw_lock.acquire(blocking=False):
+            return {'ok': False, 'busy': True, 'message': '防火墙操作正在进行中'}
+        try:
+            claude = self._refresh_claude()
+            if claude.get('running'):
+                try:
+                    self._claude.close()
+                except Exception as error:
+                    return {'ok': False, 'message': '没能关闭 Claude，已取消放行防火墙：' + str(error)}
+                time.sleep(0.5)
+                claude = self._refresh_claude()
+            if claude.get('running'):
+                return {'ok': False, 'message': 'Claude 仍在运行，已取消放行防火墙出站，避免直连漏出'}
+            return self._set_firewall_outbound(
+                'Allow', '已暂时放行出站（已确认 Claude 关闭）', 'degraded',
+                '已暂时放行防火墙出站，用完后请点“恢复出站阻止”')
+        finally:
+            self._fw_lock.release()
+
+    def block_firewall_outbound(self):
+        """Restore Windows Firewall default outbound to Block."""
+        if not self._fw_lock.acquire(blocking=False):
+            return {'ok': False, 'busy': True, 'message': '防火墙操作正在进行中'}
+        try:
+            return self._set_firewall_outbound(
+                'Block', '已恢复防火墙默认出站阻止', 'ok', '已恢复防火墙默认出站阻止')
+        finally:
+            self._fw_lock.release()
 
     def autostart_status(self):
         try:

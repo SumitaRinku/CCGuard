@@ -165,6 +165,18 @@ function leakRiskView(overall, claude) {
   };
 }
 
+function firewallActionView(rows) {
+  const fw = (rows || []).find(row => row.id === 'firewall_block');
+  if (!fw) return { action: null, text: '', primary: false };
+  if (fw.code === 'DEFAULT_OUTBOUND_BLOCKED' || (fw.state === 'ok' && fw.code !== 'DEFAULT_OUTBOUND_NOT_REQUIRED')) {
+    return { action: 'allow', text: '暂时放行出站', primary: false };
+  }
+  if (fw.code === 'DEFAULT_OUTBOUND_ALLOW') {
+    return { action: 'block', text: '恢复出站阻止', primary: true };
+  }
+  return { action: null, text: '', primary: false };
+}
+
 function mergeLog(rows, delta, limit) {
   const merged = delta.rebuild ? delta.rows.slice() : rows.concat(delta.rows);
   return merged.length > limit ? merged.slice(merged.length - limit) : merged;
@@ -191,6 +203,9 @@ function bind() {
   let toastTimer = 0;
   let lastOverall = '';
   let lastSnapOverall = 'unknown';
+  let lastClaudeState = null;
+  let fwBusy = false;
+  let fwAction = null;
   let historyWindow = 86400;
   let historyTimer = 0;
   let openCheck = null;
@@ -608,11 +623,22 @@ function bind() {
   function render(snap) {
     const cls = stateClass(snap.overall);
     lastSnapOverall = snap.overall;
+    lastClaudeState = snap.claude || null;
     $('subtitle').textContent = subtitleText(snap);
     $('banner').className = 'banner ' + cls;
     $('headline').textContent = snap.headline;
     $('detail').textContent = snap.detail;
     $('detail').title = snap.detail;
+    if (!fwBusy) {
+      const fw = firewallActionView(snap.rows);
+      fwAction = fw.action;
+      const fwBtn = $('fw-toggle');
+      fwBtn.hidden = !fw.action;
+      if (fw.action) {
+        fwBtn.textContent = fw.text;
+        fwBtn.className = fw.primary ? 'btn primary' : 'btn';
+      }
+    }
     renderLeakAlert(snap.overall, snap.claude);
     const badge = $('badge');
     badge.hidden = !snap.problems;
@@ -745,6 +771,37 @@ function bind() {
   $('auto-update').onchange = event => act(api().set_auto_update(event.target.checked));
   $('claude-close').onclick = closeClaude;
   $('leak-close-claude').onclick = closeClaude;
+  $('fw-toggle').onclick = async () => {
+    if (fwBusy || !fwAction) return;
+    const action = fwAction;
+    const running = !!(lastClaudeState && lastClaudeState.running);
+    const ok = action === 'allow'
+      ? await confirmAction(
+          '暂时放行防火墙出站？',
+          running
+            ? '会先关闭正在运行的 Claude（含后台进程与服务），再弹出管理员授权把默认出站改为允许。请同时确认浏览器没有打开 claude.ai，用完后再点“恢复出站阻止”。'
+            : '当前未检测到 Claude 运行，将弹出管理员授权把默认出站改为允许。请同时确认浏览器没有打开 claude.ai，用完后再点“恢复出站阻止”。',
+          '暂时放行')
+      : await confirmAction(
+          '恢复防火墙默认出站阻止？',
+          '将弹出管理员授权把默认出站改回阻止。请确认代理客户端与 TUN 已重新开启，否则本机将断网。',
+          '恢复阻止');
+    if (!ok) return;
+    fwBusy = true;
+    const fwBtn = $('fw-toggle');
+    fwBtn.disabled = true;
+    fwBtn.textContent = '授权中…';
+    try {
+      await act(action === 'allow' ? api().allow_firewall_outbound() : api().block_firewall_outbound());
+      await api().refresh();
+    } finally {
+      fwBusy = false;
+      fwBtn.disabled = false;
+      try {
+        render(await api().snapshot(logTotal));
+      } catch (_) { /* 下一次轮询会恢复按钮状态 */ }
+    }
+  };
   $('claude-pill').onclick = () => select('claude');
   $('startup-settings').onclick = () => act(api().open_startup_settings());
   $('checklist-score').onclick = () => { select('exit'); runScore(); };
@@ -818,7 +875,7 @@ function bind() {
 }
 
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { stateClass, pageTitle, PAGE_TITLES, subtitleText, barBlocks, codeParts, clock, scoreView, tzView, zoneOffset, updateView, claudeView, checklistSummary, leakRiskView, checkClass, mergeLog, logLine, base64ToBytes, LOG_LIMIT };
+  module.exports = { stateClass, pageTitle, PAGE_TITLES, subtitleText, barBlocks, codeParts, clock, scoreView, tzView, zoneOffset, updateView, claudeView, checklistSummary, leakRiskView, firewallActionView, checkClass, mergeLog, logLine, base64ToBytes, LOG_LIMIT };
 } else if (typeof window !== 'undefined') {
   if (window.pywebview && window.pywebview.api) bind();
   else window.addEventListener('pywebviewready', bind, { once: true });

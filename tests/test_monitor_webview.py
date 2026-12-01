@@ -73,7 +73,8 @@ class Base(unittest.TestCase):
                      'disable': lambda: self.calls.append('disable')}
         self.api = web.PanelApi(self.cfg, self.path, self.store, tray_alive=lambda: self.tray,
                                 autostart=autostart, open_file=self.calls.append,
-                                clock=lambda: 1042)
+                                clock=lambda: 1042,
+                                firewall=types.SimpleNamespace(set_default_outbound=lambda action: {'ok': True, 'action': action}))
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -531,6 +532,81 @@ class ClaudeAndUpdates(Base):
             self.assertTrue(self.api.install_update()['ok'])
         self.assertEqual(steps, [('download', '9.9.9'), ('install', Path('setup.exe'))])
         self.assertEqual(closed, ['exit'])
+
+
+class FirewallToggle(Base):
+    def setUp(self):
+        super().setUp()
+        self.fw_calls = []
+        self.claude_states = [{'running': False}]
+        self.close_calls = []
+        self.api._claude = types.SimpleNamespace(
+            status=lambda: dict(self.claude_states.pop(0) if len(self.claude_states) > 1 else self.claude_states[0]),
+            close=lambda: self.close_calls.append('close') or {'closed': 1, 'helpers': 0, 'services': 1},
+            autostart=lambda: [],
+            disable_autostart=lambda _id: {'ok': True},
+        )
+        self.api._firewall = types.SimpleNamespace(
+            set_default_outbound=lambda action: self.fw_calls.append(action) or {'ok': True, 'action': action},
+        )
+
+    def test_allow_closes_claude_first_and_verifies_it_stopped(self):
+        self.claude_states = [{'running': True, 'background': True}, {'running': False}]
+        with patch.object(web.time, 'sleep'):
+            result = self.api.allow_firewall_outbound()
+        self.assertTrue(result['ok'])
+        self.assertEqual(self.close_calls, ['close'])
+        self.assertEqual(self.fw_calls, ['Allow'])
+        self.assertEqual(self.store.refreshes, 1)
+        self.assertIn('已暂时放行出站', self.api.log_text())
+
+    def test_allow_succeeds_directly_when_claude_is_not_running(self):
+        result = self.api.allow_firewall_outbound()
+        self.assertTrue(result['ok'])
+        self.assertEqual(self.close_calls, [])
+        self.assertEqual(self.fw_calls, ['Allow'])
+
+    def test_allow_aborts_if_claude_close_fails_or_stays_running(self):
+        self.claude_states = [{'running': True}, {'running': True}]
+        with patch.object(web.time, 'sleep'):
+            still_running = self.api.allow_firewall_outbound()
+        self.assertFalse(still_running['ok'])
+        self.assertIn('Claude 仍在运行', still_running['message'])
+        self.assertEqual(self.fw_calls, [])
+
+        def boom():
+            raise RuntimeError('denied')
+        self.api._claude.close = boom
+        failed = self.api.allow_firewall_outbound()
+        self.assertFalse(failed['ok'])
+        self.assertIn('denied', failed['message'])
+        self.assertEqual(self.fw_calls, [])
+
+    def test_block_and_uac_cancel_and_busy_lock(self):
+        self.assertTrue(self.api.block_firewall_outbound()['ok'])
+        self.assertEqual(self.fw_calls, ['Block'])
+
+        def cancel(_action):
+            raise sys.modules['firewall_control'].FirewallCancelledError('已取消管理员授权，防火墙未修改')
+        self.api._firewall.set_default_outbound = cancel
+        cancelled = self.api.allow_firewall_outbound()
+        self.assertFalse(cancelled['ok'])
+        self.assertTrue(cancelled['cancelled'])
+
+        started, release = threading.Event(), threading.Event()
+        def slow(_action):
+            started.set()
+            release.wait(2)
+            return {'ok': True, 'action': 'Block'}
+        self.api._firewall.set_default_outbound = slow
+        worker = threading.Thread(target=self.api.block_firewall_outbound)
+        worker.start()
+        started.wait(2)
+        busy = self.api.allow_firewall_outbound()
+        self.assertFalse(busy['ok'])
+        self.assertTrue(busy['busy'])
+        release.set()
+        worker.join(2)
 
     def test_failed_download_keeps_ccguard_running(self):
         closed = []

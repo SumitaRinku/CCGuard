@@ -115,7 +115,7 @@ class InAppUpdate(unittest.TestCase):
 
     def test_new_modules_are_bundled_and_self_tested(self):
         source = (ROOT / 'packaging/ccguard_app.py').read_text(encoding='utf-8')
-        for name in ("'claude_app'", "'claude_code_guide'"):
+        for name in ("'claude_app'", "'claude_code_guide'", "'firewall_control'"):
             self.assertIn(name, SPEC)
             self.assertIn(name, source)
 

@@ -102,6 +102,20 @@ assert.equal(panel.leakRiskView('fail', { running: true, background: true }).tex
 assert.equal(panel.leakRiskView('fail', { running: true, background: false }).text,
   '防护已失效，Claude 正在运行，存在直连漏出风险');
 
+assert.deepEqual(panel.firewallActionView([]), { action: null, text: '', primary: false });
+assert.deepEqual(
+  panel.firewallActionView([{ id: 'firewall_block', state: 'ok', code: 'DEFAULT_OUTBOUND_BLOCKED' }]),
+  { action: 'allow', text: '暂时放行出站', primary: false });
+assert.deepEqual(
+  panel.firewallActionView([{ id: 'firewall_block', state: 'ok', code: 'DEFAULT_OUTBOUND_NOT_REQUIRED' }]),
+  { action: null, text: '', primary: false });
+assert.deepEqual(
+  panel.firewallActionView([{ id: 'firewall_block', state: 'fail', code: 'DEFAULT_OUTBOUND_ALLOW' }]),
+  { action: 'block', text: '恢复出站阻止', primary: true });
+assert.deepEqual(
+  panel.firewallActionView([{ id: 'firewall_block', state: 'unknown', code: 'FIREWALL_QUERY_UNAVAILABLE' }]),
+  { action: null, text: '', primary: false });
+
 assert.equal(panel.logLine({time: '12:00:00', kind: '状态', text: 'x'}), '12:00:00  [状态]  x');
 assert.deepEqual(Array.from(panel.base64ToBytes(Buffer.from([0, 1, 254, 255]).toString('base64'))), [0, 1, 254, 255]);
 assert.equal(panel.LOG_LIMIT, 300);
