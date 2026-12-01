@@ -294,7 +294,8 @@ def load_prefs(path):
         data = {}
     if not isinstance(data, dict):
         data = {}
-    return {'auto_update_check': data.get('auto_update_check') is True,
+    auto = data.get('auto_update_check')
+    return {'auto_update_check': auto if isinstance(auto, bool) else True,
             'last_update_check': int(data.get('last_update_check') or 0)
             if isinstance(data.get('last_update_check'), (int, float)) else 0}
 

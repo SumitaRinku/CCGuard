@@ -496,6 +496,8 @@ class ClaudeAndUpdates(Base):
             self.assertNotIn(leak, summary)
 
     def test_auto_update_toggle_and_daily_check(self):
+        self.assertTrue(self.api.update_prefs()['auto_update_check'])
+        self.assertTrue(self.api.set_auto_update(False)['ok'])
         self.assertFalse(self.api.update_prefs()['auto_update_check'])
         self.assertIsNone(self.api._auto_check())                       # off: never checks
         self.assertTrue(self.api.set_auto_update(True)['ok'])

@@ -284,17 +284,21 @@ class Prefs(unittest.TestCase):
     def test_defaults_save_and_due(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / 'prefs.json'
-            self.assertEqual(update.load_prefs(path), {'auto_update_check': False, 'last_update_check': 0})
+            self.assertEqual(update.load_prefs(path), {'auto_update_check': True, 'last_update_check': 0})
+            self.assertTrue(update.auto_check_due(update.load_prefs(path), update.AUTO_INTERVAL))
+            update.save_prefs(path, {'auto_update_check': False, 'last_update_check': 100})
+            prefs = update.load_prefs(path)
+            self.assertEqual(prefs, {'auto_update_check': False, 'last_update_check': 100})
+            self.assertFalse(update.auto_check_due(prefs, 10 ** 10))
             update.save_prefs(path, {'auto_update_check': True, 'last_update_check': 100})
             prefs = update.load_prefs(path)
             self.assertEqual(prefs, {'auto_update_check': True, 'last_update_check': 100})
             self.assertFalse(update.auto_check_due(prefs, 100 + update.AUTO_INTERVAL - 1))
             self.assertTrue(update.auto_check_due(prefs, 100 + update.AUTO_INTERVAL))
-            self.assertFalse(update.auto_check_due(dict(prefs, auto_update_check=False), 10 ** 10))
             path.write_text('[1, 2]', encoding='utf-8')
-            self.assertFalse(update.load_prefs(path)['auto_update_check'])
+            self.assertTrue(update.load_prefs(path)['auto_update_check'])
             path.write_text('{"auto_update_check": "yes"}', encoding='utf-8')
-            self.assertFalse(update.load_prefs(path)['auto_update_check'])
+            self.assertTrue(update.load_prefs(path)['auto_update_check'])
 
     def test_prefs_live_next_to_the_config(self):
         self.assertEqual(update.prefs_path(Path('x') / 'monitor.json').name, 'prefs.json')

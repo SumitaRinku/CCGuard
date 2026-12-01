@@ -2,6 +2,11 @@
 
 每个版本给出主要变化与验证方式；逐次提交的细节见 git 历史。面向用户的简短更新日志在 `assets/monitor/release-notes.json`，面板“关于”页显示。
 
+## 0.9.0（2026-12-01）
+
+- 防火墙默认出站策略切换（提交 `11246d5`）：在“防漏与清单”页（及状态页横幅）提供“放行出站 / 恢复默认阻止”入口，切换为“放行”前通过专用确认弹窗检测 Claude 进程（`claude.exe`、`claude`、Node 启动的 `claude-code`/`@anthropic-ai` CLI，以及 `Local\AnthropicClaude`），未完全关闭时阻止切换并在弹窗内提供“关闭 Claude 并重检”与“重新检测”；放行通过 UAC 提权执行 `Set-NetFirewallProfile -Profile Public,Private,Domain -DefaultOutboundAction Allow/Block`，仅放行态可在不中断游戏加速器等场景下关闭代理，同时托盘与状态页持续醒目提示并支持一键恢复默认阻止。
+- 自动检查更新默认开启：“关于”页“每天自动检查一次更新”改为默认开启（`prefs.json` 缺省或非法值视为 `true`），用户取消勾选后持久保存 `false`。
+
 ## 0.8.0（2026-11-22）
 
 - 发布：本仓库 `v0.8.0`（提交 `d23534b`）。`CCGuard-Setup-0.8.0.exe` SHA-256 `8d043ab1a8343c2c54a151f3842ee60e1021e997e102fb7dd99e9ef9c719fc92`，另附 `SHA256SUMS-installer-0.8.0.txt`；下载回的资产哈希一致。发布构建通过打包自检、静默安装、安装后自检、静默卸载；推送 CI 通过。

@@ -67,7 +67,7 @@ CCGuard never contacts Claude and does not change system settings: the 10 checks
 
 The exit score covers the last piece: a datacenter IP, an IP flagged as VPN / proxy, or one in a region Claude does not serve carries more risk even when every local setting is correct.
 
-**CCGuard itself**: reads the local machine only, never changes firewall, routes or proxy config, needs no admin rights; monitoring stays offline, and the exit score and update check go online only when you click them (or turn on the daily update check), never contacting Claude; state, logs and notifications contain no IP addresses or file paths; autostart is off by default.
+**CCGuard itself**: monitoring reads the local machine only (toggling the Windows Firewall default outbound policy only runs when you explicitly click it, and switching to Allow requires Claude to be closed); monitoring stays offline, and the exit score and update check go online only when you click them (or via the daily update check), never contacting Claude; state, logs and notifications contain no IP addresses or file paths; autostart is off by default.
 
 ## Quick start
 
@@ -78,9 +78,9 @@ The exit score covers the last piece: a datacenter IP, an IP flagged as VPN / pr
 
 ### 2. Install
 
-**Installer (recommended)**: download [`CCGuard-Setup-0.8.0.exe`](https://github.com/SumitaRinku/CCGuard/releases/download/v0.8.0/CCGuard-Setup-0.8.0.exe) and run it. It needs neither Python nor administrator rights: it installs for the current user into `%LOCALAPPDATA%\Programs\CCGuard` with Start menu and desktop shortcuts, and can be removed from Settings > Apps. Uninstalling removes the program, its shortcuts and the autostart entry, and keeps your `monitor.json` and `history.jsonl`.
+**Installer (recommended)**: download [`CCGuard-Setup-0.9.0.exe`](https://github.com/SumitaRinku/CCGuard/releases/download/v0.9.0/CCGuard-Setup-0.9.0.exe) and run it. It needs neither Python nor administrator rights: it installs for the current user into `%LOCALAPPDATA%\Programs\CCGuard` with Start menu and desktop shortcuts, and can be removed from Settings > Apps. Uninstalling removes the program, its shortcuts and the autostart entry, and keeps your `monitor.json` and `history.jsonl`.
 
-The installer is built from source on GitHub Actions and attached to the release only after a silent install, self-test and uninstall pass; `SHA256SUMS-installer-0.8.0.txt` holds its hash. It is not code-signed, so SmartScreen may show "Windows protected your PC" on first run: choose "More info > Run anyway".
+The installer is built from source on GitHub Actions and attached to the release only after a silent install, self-test and uninstall pass; `SHA256SUMS-installer-0.9.0.txt` holds its hash. It is not code-signed, so SmartScreen may show "Windows protected your PC" on first run: choose "More info > Run anyway".
 
 **From source**: needs Python 3.10+ (the official installer normally includes tkinter). Download "Source code (zip)" from the release page or clone the repository:
 
@@ -322,7 +322,7 @@ docs/                       usage reference and design decisions
 
 - **Current version**: shown on the panel's "关于" (About) page, by `monitor.py --version`, and in `CCGuard.exe`'s file properties.
 - **Update check**: on the About page click "检查更新"; it reads this repository's published releases from GitHub (no drafts or pre-releases) and lists newer versions with their notes. It contacts only GitHub. CLI: `monitor.py update-check`.
-- **Automatic check (optional)**: tick "自动检查更新" on the About page to check at most once a day and show a notice in the panel when a new version is out. Off by default; stored in `prefs.json` next to the config.
+- **Automatic check (enabled by default)**: checks at most once a day and shows a notice in the panel when a new version is out. Uncheck "自动检查更新" on the About page to disable; stored in `prefs.json` next to the config.
 - **In-app install**: in the installed app, "下载并安装" asks first, downloads the installer from this repository's release, checks it against `SHA256SUMS-installer-*.txt` from the same release, and only then closes CCGuard, installs silently and reopens it. A hash mismatch stops the install. When run from source it opens the release page instead.
 - **Manual upgrade**: run the newer installer; it closes a running CCGuard first and keeps `monitor.json` and `history.jsonl`.
 - **Update log**: the About page lists each version's main changes (bundled, works offline); the full development record is [CHANGELOG.md](CHANGELOG.md).
