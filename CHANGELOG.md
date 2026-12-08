@@ -2,7 +2,7 @@
 
 每个版本给出主要变化与验证方式；逐次提交的细节见 git 历史。面向用户的简短更新日志在 `assets/monitor/release-notes.json`，面板“关于”页显示。
 
-## Unreleased
+## 0.10.0（2026-12-08）
 
 - 新增 macOS（Apple Silicon `arm64`，macOS 13+）移植支持：
   - 新增 `scripts/macos_probes.py` 只读采集器：`ps` 进程识别、`ifconfig` 识别代理 IPv4/路由 `utun*`（排除系统链路本地 `utun`）与活跃物理网卡、`netstat -rn -f inet` 纯内存最长前缀匹配识别分裂默认路由（如 `1/8..128/1`）、`networksetup` / `scutil --dns` DNS 与 IPv6 检测、`pfctl` 只读探测（无权访问 `/dev/pf` 时不弹提权提示，按配置决定 `ok` 或 `unknown`）。

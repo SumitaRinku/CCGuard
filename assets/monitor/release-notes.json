@@ -1,5 +1,16 @@
 [
   {
+    "version": "0.10.0",
+    "date": "2026-12-08",
+    "items": [
+      "新增 macOS Apple Silicon（arm64）原生支持：本机只读探测代理进程、utun 虚拟网卡、分裂默认路由、DNS 与 IPv6，并提供 CCGuard-0.10.0-macOS-arm64.dmg 安装镜像",
+      "新增独立 macOS 菜单栏常驻进程与共享告警引擎：状态色盾牌图标、暂停提醒、退出确认及系统通知（不额外占用 Dock 图标）",
+      "支持 macOS Claude 桌面版（Claude.app）前后台状态检测、一键结束与 LaunchAgents 开机自启关闭",
+      "支持 macOS 独立 PF 锚点（ccguard）只读就绪检查与管理员弹窗暂时放行 / 恢复出站阻止，绝不覆盖系统其他 PF 规则",
+      "桌面面板适配 macOS WKWebView、原生苹方与 SF Mono 字体、Cmd+1..7 / Cmd+R 快捷键，以及应用内更新对 macOS .dmg 的校验与打开"
+    ]
+  },
+  {
     "version": "0.9.1",
     "date": "2026-12-01",
     "items": [
