@@ -79,9 +79,9 @@ CCGuard 自己不连接 Claude，也不改系统设置：10 项检查只读本�
 
 ### 2. 安装
 
-**Windows 安装程序（推荐）**：下载 [`CCGuard-Setup-0.10.0.exe`](https://github.com/SumitaRinku/CCGuard/releases/download/v0.10.0/CCGuard-Setup-0.10.0.exe)，双击安装。不需要 Python，也不需要管理员：程序装到当前用户的 `%LOCALAPPDATA%\Programs\CCGuard`，带开始菜单和桌面图标，可在“设置 → 应用 → 已安装的应用”里卸载。卸载会删掉程序、快捷方式和开机自启项，保留你的 `monitor.json` 与 `history.jsonl`。
+**Windows 安装程序（推荐）**：下载 [`CCGuard-Setup-0.10.1.exe`](https://github.com/SumitaRinku/CCGuard/releases/download/v0.10.1/CCGuard-Setup-0.10.1.exe)，双击安装。不需要 Python，也不需要管理员：程序装到当前用户的 `%LOCALAPPDATA%\Programs\CCGuard`，带开始菜单和桌面图标，可在“设置 → 应用 → 已安装的应用”里卸载。卸载会删掉程序、快捷方式和开机自启项，保留你的 `monitor.json` 与 `history.jsonl`。
 
-**macOS 安装包（Apple Silicon）**：下载 [`CCGuard-0.10.0-macOS-arm64.dmg`](https://github.com/SumitaRinku/CCGuard/releases/download/v0.10.0/CCGuard-0.10.0-macOS-arm64.dmg)，双击打开并将 `CCGuard.app` 拖入“应用程序”（`/Applications`）。使用 ad-hoc 签名，首次打开如提示未验证开发者，可在“系统设置 → 隐私与安全性”点击“仍要打开”（或核对 `SHA256SUMS-macos-arm64-0.10.0.txt` 后执行 `xattr -dr com.apple.quarantine /Applications/CCGuard.app`）。
+**macOS 安装包（Apple Silicon）**：下载 [`CCGuard-0.10.1-macOS-arm64.dmg`](https://github.com/SumitaRinku/CCGuard/releases/download/v0.10.1/CCGuard-0.10.1-macOS-arm64.dmg)，双击打开并将 `CCGuard.app` 拖入“应用程序”（`/Applications`）。使用 ad-hoc 签名，首次打开如提示未验证开发者，可在“系统设置 → 隐私与安全性”点击“仍要打开”（或核对 `SHA256SUMS-macos-arm64-0.10.1.txt` 后执行 `xattr -dr com.apple.quarantine /Applications/CCGuard.app`）。
 
 Windows 安装程序与 macOS DMG 均由 GitHub Actions 从源码构建并通过自检，同目录附 `SHA256SUMS-*.txt` 可核对哈希。Windows 版首次运行时 SmartScreen 可能提示“Windows 已保护你的电脑”，点“更多信息 → 仍要运行”即可。
 

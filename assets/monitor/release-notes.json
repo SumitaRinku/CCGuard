@@ -1,5 +1,13 @@
 [
   {
+    "version": "0.10.1",
+    "date": "2026-12-08",
+    "items": [
+      "修复 macOS 打包版出口评分与检查更新报 SSL CERTIFICATE_VERIFY_FAILED 的问题：在默认根证书为空时自动回退加载系统 /etc/ssl/cert.pem，并在打包自检中校验证书链",
+      "修复 macOS 版 FlClash 运行配置自动识别，补充 ~/Library/Application Support/com.follow.clash/config.yaml 路径"
+    ]
+  },
+  {
     "version": "0.10.0",
     "date": "2026-12-08",
     "items": [

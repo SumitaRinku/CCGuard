@@ -2,7 +2,7 @@
 
 每个版本给出主要变化与验证方式；逐次提交的细节见 git 历史。面向用户的简短更新日志在 `assets/monitor/release-notes.json`，面板“关于”页显示。
 
-## Unreleased
+## 0.10.1（2026-12-08）
 
 - 修复 macOS 打包版出口评分与检查更新报 `[SSL: CERTIFICATE_VERIFY_FAILED] unable to get local issuer certificate` 的问题：GitHub Actions 构建环境下的 Python OpenSSL 默认 CA 路径在用户 Mac 上不存在，导致打包应用内默认 SSL 上下文未加载任何根证书；在 `scripts/ip_score.py`、`scripts/app_update.py` 与 `packaging/ccguard_app.py` 增加系统 CA 证书包（`/etc/ssl/cert.pem`）回退与启动期设置，并在 `--self-test` 中校验 `tls ca bundle` 非空。
 - 修复 macOS 版 FlClash 运行配置自动识别：`CLIENT_PRESETS['flclash']['runtime_configs_macos']` 补充实际路径 `~/Library/Application Support/com.follow.clash/config.yaml`，使 `核心 IPv6`、`严格路由` 与 `DNS 接管` 不再显示“未知”。
