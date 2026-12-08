@@ -6,12 +6,29 @@
 """
 import io
 import json
+import os
 import platform
 import subprocess
 import sys
 from pathlib import Path
 
 APP_NAME = 'CCGuard'
+
+
+def _ensure_tls_ca_bundle():
+    """Frozen macOS builds from CI Python may point OpenSSL at a missing runner cert.pem."""
+    if platform.system() != 'Darwin' or os.environ.get('SSL_CERT_FILE'):
+        return
+    try:
+        import ssl
+        if ssl.create_default_context().cert_store_stats().get('x509_ca', 0) > 0:
+            return
+        for candidate in ('/etc/ssl/cert.pem', '/private/etc/ssl/cert.pem'):
+            if Path(candidate).is_file():
+                os.environ['SSL_CERT_FILE'] = candidate
+                return
+    except Exception:
+        pass
 
 
 def show_error(message):
@@ -34,6 +51,7 @@ def show_error(message):
 
 def self_test(output, system=None):
     """Everything the panel needs at runtime, checked without a window or the network."""
+    _ensure_tls_ca_bundle()
     import monitor
     from version import __version__
     sys_name = system or platform.system()
@@ -74,12 +92,15 @@ def self_test(output, system=None):
     import app_update
     notes = app_update.release_notes()
     checks['release notes match version'] = bool(notes) and notes[0]['version'] == __version__
+    import ip_score
+    checks['tls ca bundle'] = ip_score.ssl_context().cert_store_stats().get('x509_ca', 0) > 0
     report['ok'] = all(value is True for value in checks.values())
     Path(output).write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding='utf-8')
     return 0 if report['ok'] else 1
 
 
 def main(argv):
+    _ensure_tls_ca_bundle()
     # Windowed builds have no console: give print() somewhere to go and keep errors to show.
     errors = io.StringIO()
     if sys.stdout is None:

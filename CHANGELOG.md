@@ -2,6 +2,11 @@
 
 每个版本给出主要变化与验证方式；逐次提交的细节见 git 历史。面向用户的简短更新日志在 `assets/monitor/release-notes.json`，面板“关于”页显示。
 
+## Unreleased
+
+- 修复 macOS 打包版出口评分与检查更新报 `[SSL: CERTIFICATE_VERIFY_FAILED] unable to get local issuer certificate` 的问题：GitHub Actions 构建环境下的 Python OpenSSL 默认 CA 路径在用户 Mac 上不存在，导致打包应用内默认 SSL 上下文未加载任何根证书；在 `scripts/ip_score.py`、`scripts/app_update.py` 与 `packaging/ccguard_app.py` 增加系统 CA 证书包（`/etc/ssl/cert.pem`）回退与启动期设置，并在 `--self-test` 中校验 `tls ca bundle` 非空。
+- 修复 macOS 版 FlClash 运行配置自动识别：`CLIENT_PRESETS['flclash']['runtime_configs_macos']` 补充实际路径 `~/Library/Application Support/com.follow.clash/config.yaml`，使 `核心 IPv6`、`严格路由` 与 `DNS 接管` 不再显示“未知”。
+
 ## 0.10.0（2026-12-08）
 
 - 发布：本仓库 `v0.10.0`（提交 `0f72b1c`）。`CCGuard-Setup-0.10.0.exe` SHA-256 `57a28eb7a3d33c361018d2ad13c7b8825cfe3ce2e95d1b8329ad94d93262892e`（附 `SHA256SUMS-installer-0.10.0.txt`）；`CCGuard-0.10.0-macOS-arm64.dmg` SHA-256 `a2274674bd65f4a18ace78660f17044f3595460708e48f8e2c1d189332eaa3ff`（附 `SHA256SUMS-macos-arm64-0.10.0.txt`）；下载回的资产哈希均一致。发布构建 `Windows installer`（`#48009652119`）与 `macOS installer`（`#48009652318`）均通过，推送 CI（`Tests` `#48009449636`、`Windows installer` `#48009449542`、`macOS installer` `#48009449513`）全部通过。

@@ -58,6 +58,7 @@ class BundleSpec(unittest.TestCase):
         self.assertIs(data['checks']['import tray_mac'], True)
         self.assertIs(data['checks']['asset logo-ok.png'], True)
         self.assertIs(data['checks']['release notes match version'], True)
+        self.assertIs(data['checks']['tls ca bundle'], True)
         self.assertNotIn('asset tray.ps1', data['checks'])
         self.assertNotIn('asset fonts/NotoSansSC-VF.ttf', data['checks'])
 

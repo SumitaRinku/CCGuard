@@ -173,6 +173,49 @@ class Cli(unittest.TestCase):
         with patch.object(score, 'check', return_value={'ok': False, 'error': 'x'}):
             self.assertEqual(monitor.main(['ip-score']), 1)
 
+    def test_ssl_context_falls_back_to_system_ca_bundle_when_default_is_empty(self):
+        import ssl
+        import tempfile
+        import types
+        with tempfile.TemporaryDirectory() as folder:
+            ca = Path(folder) / 'cert.pem'
+            ca.write_text('dummy', encoding='utf-8')
+            empty_ctx = types.SimpleNamespace(cert_store_stats=lambda: {'x509_ca': 0}, verify_mode=ssl.CERT_REQUIRED)
+            good_ctx = types.SimpleNamespace(cert_store_stats=lambda: {'x509_ca': 128}, verify_mode=ssl.CERT_REQUIRED)
+            seen = []
+
+            def fake_create(cafile=None):
+                seen.append(cafile)
+                return empty_ctx if cafile is None else good_ctx
+
+            chosen = score.ssl_context(candidates=(str(Path(folder) / 'missing.pem'), str(ca)), create=fake_create)
+            self.assertIs(chosen, good_ctx)
+            self.assertEqual(seen, [None, str(ca)])
+
+    def test_http_get_passes_ssl_context_to_urlopen(self):
+        import types
+        seen = {}
+        fake_ctx = object()
+
+        class FakeResp:
+            status = 200
+            def read(self, _n):
+                return b'ok'
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+
+        def fake_urlopen(req, timeout=None, context=None):
+            seen['context'] = context
+            return FakeResp()
+
+        with patch.object(score, 'ssl_context', return_value=fake_ctx), \
+                patch.object(score.urllib.request, 'urlopen', fake_urlopen):
+            status, body = score.http_get('https://1.1.1.1/cdn-cgi/trace')
+        self.assertEqual((status, body), (200, b'ok'))
+        self.assertIs(seen['context'], fake_ctx)
+
 
 if __name__ == '__main__':
     unittest.main()

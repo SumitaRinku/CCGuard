@@ -340,6 +340,32 @@ class Cli(unittest.TestCase):
         with patch.object(update, 'check', return_value={'ok': False}), patch('sys.stdout'):
             self.assertEqual(monitor.main(['update-check']), 1)
 
+    def test_http_helpers_pass_ssl_context(self):
+        seen = []
+        fake_ctx = object()
+
+        class FakeResp:
+            status = 200
+            def read(self, _n):
+                return b'{}'
+            def geturl(self):
+                return 'https://github.com/SumitaRinku/CCGuard/releases/tag/v0.10.0'
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+
+        def fake_urlopen(req, timeout=None, context=None):
+            seen.append(context)
+            return FakeResp()
+
+        with patch.object(update.ip_score, 'ssl_context', return_value=fake_ctx), \
+                patch.object(update.urllib.request, 'urlopen', fake_urlopen):
+            update.http_get(update.RELEASES_API)
+            update.http_final_url(update.LATEST_PAGE)
+            update.http_download(update.RELEASES_PAGE)
+        self.assertEqual(seen, [fake_ctx, fake_ctx, fake_ctx])
+
 
 if __name__ == '__main__':
     unittest.main()

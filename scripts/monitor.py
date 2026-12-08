@@ -50,6 +50,7 @@ CLIENT_PRESETS = {
         # Default locations of the config the core actually loads; used when runtime_config is empty.
         'runtime_configs': (('APPDATA', 'com.follow', 'clash', 'config.yaml'),),
         'runtime_configs_macos': (
+            ('Library', 'Application Support', 'com.follow.clash', 'config.yaml'),
             ('Library', 'Application Support', 'com.follow', 'clash', 'config.yaml'),
             ('Library', 'Application Support', 'FlClash', 'config.yaml'),
         ),

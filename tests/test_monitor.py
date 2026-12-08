@@ -606,7 +606,7 @@ class RuntimeConfigDiscovery(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.dir = Path(self.tmp.name)
-        self.env = {'APPDATA': str(self.dir / 'Roaming')}
+        self.env = {'APPDATA': str(self.dir / 'Roaming'), 'HOME': str(self.dir / 'Home')}
         self.cfg = config(self.dir)
         self.cfg['proxy'] = {'client': 'flclash', 'tun_adapter': 'auto', 'config_format': 'auto', 'runtime_config': ''}
 
@@ -1058,6 +1058,14 @@ class MacOSMonitor(unittest.TestCase):
             cfg, _, created = m.quickstart_config(out, providers=FakeProviders({'platform': 'Darwin', 'processes': ['FlClashCore'], 'adapters': []}))
         self.assertTrue(created)
         self.assertFalse(cfg['firewall']['expect_default_block'])
+
+    def test_flclash_macos_dot_folder_runtime_config_is_discovered(self):
+        cfg_file = self.dir / 'Library' / 'Application Support' / 'com.follow.clash' / 'config.yaml'
+        cfg_file.parent.mkdir(parents=True)
+        cfg_file.write_text('ipv6: false\n', encoding='utf-8')
+        hit = m.find_runtime_config('flclash', {'HOME': str(self.dir)}, system='Darwin')
+        self.assertIsNotNone(hit)
+        self.assertEqual((hit[0], hit[1]), ('FlClash', cfg_file))
 
 
 class Quickstart(unittest.TestCase):

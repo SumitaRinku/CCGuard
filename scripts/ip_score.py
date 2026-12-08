@@ -10,7 +10,9 @@ in their own browser. Results keep only a masked IP.
 """
 import ipaddress
 import json
+from pathlib import Path
 import re
+import ssl
 import time
 import urllib.error
 import urllib.request
@@ -20,6 +22,11 @@ RISK_URL = 'https://ip.net.coffee/api/iprisk/'
 DETAIL_URL = 'https://ip.net.coffee/claude/'
 TIMEOUT = 10
 USER_AGENT = 'CCGuard'
+SYSTEM_CA_BUNDLES = (
+    '/etc/ssl/cert.pem',
+    '/private/etc/ssl/cert.pem',
+    '/etc/ssl/certs/ca-certificates.crt',
+)
 # Regions where the page forces the score to 0 (Claude blocks or tightly restricts them).
 RESTRICTED = {
     'CN': '中国大陆', 'HK': '香港', 'MO': '澳门', 'RU': '俄罗斯', 'KP': '朝鲜', 'IR': '伊朗',
@@ -64,9 +71,27 @@ def mask_ip(text):
     return ':'.join(ip.exploded.split(':')[:2]) + ':*'
 
 
+def ssl_context(candidates=SYSTEM_CA_BUNDLES, create=ssl.create_default_context):
+    """Return a strict verifying SSLContext, falling back to system CA bundles when frozen Python has 0 CAs."""
+    ctx = create()
+    if ctx.cert_store_stats().get('x509_ca', 0) > 0:
+        return ctx
+    for candidate in candidates:
+        path = Path(candidate)
+        if not path.is_file():
+            continue
+        try:
+            loaded = create(cafile=str(path))
+        except (OSError, ssl.SSLError):
+            continue
+        if loaded.cert_store_stats().get('x509_ca', 0) > 0:
+            return loaded
+    return ctx
+
+
 def http_get(url):
     request = urllib.request.Request(url, headers={'User-Agent': USER_AGENT, 'Accept': '*/*'})
-    with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+    with urllib.request.urlopen(request, timeout=TIMEOUT, context=ssl_context()) as response:
         return response.status, response.read(256 * 1024)
 
 

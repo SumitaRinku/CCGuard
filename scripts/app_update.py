@@ -21,6 +21,7 @@ import urllib.error
 import urllib.request
 
 from version import __version__
+import ip_score
 
 REPO = 'SumitaRinku/CCGuard'
 AUTHOR = 'SumitaRinku'
@@ -81,14 +82,14 @@ def plain_notes(markdown):
 def http_get(url):
     request = urllib.request.Request(url, headers={'User-Agent': 'CCGuard/' + __version__,
                                                   'Accept': 'application/vnd.github+json'})
-    with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+    with urllib.request.urlopen(request, timeout=TIMEOUT, context=ip_score.ssl_context()) as response:
         return response.status, response.read(4 * 1024 * 1024)
 
 
 def http_final_url(url):
     """Where a github.com URL redirects to (HEAD request, redirects followed)."""
     request = urllib.request.Request(url, method='HEAD', headers={'User-Agent': 'CCGuard/' + __version__})
-    with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+    with urllib.request.urlopen(request, timeout=TIMEOUT, context=ip_score.ssl_context()) as response:
         return response.geturl()
 
 
@@ -238,7 +239,7 @@ def release_notes(path=None):
 
 def http_download(url, limit=MAX_INSTALLER):
     request = urllib.request.Request(url, headers={'User-Agent': 'CCGuard/' + __version__})
-    with urllib.request.urlopen(request, timeout=DOWNLOAD_TIMEOUT) as response:
+    with urllib.request.urlopen(request, timeout=DOWNLOAD_TIMEOUT, context=ip_score.ssl_context()) as response:
         if response.status != 200:
             raise UpdateError('下载返回 HTTP %s' % response.status)
         data = response.read(limit + 1)
