@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import platform
 import re
 import subprocess
 import time
@@ -99,7 +100,25 @@ def _api_reason(error):
     return str(getattr(error, 'reason', None) or error)
 
 
-def _from_api(get, mine, note):
+def _asset_spec(system=None):
+    sys_name = system or platform.system()
+    if sys_name == 'Darwin':
+        return {
+            'installer_re': r'CCGuard-\d+\.\d+\.\d+-macOS-arm64\.dmg',
+            'installer_fmt': 'CCGuard-%s-macOS-arm64.dmg',
+            'sums_prefix': 'SHA256SUMS-macos-arm64-',
+            'sums_fmt': 'SHA256SUMS-macos-arm64-%s.txt',
+        }
+    return {
+        'installer_re': r'CCGuard-Setup-\d+\.\d+\.\d+\.exe',
+        'installer_fmt': 'CCGuard-Setup-%s.exe',
+        'sums_prefix': 'SHA256SUMS-installer-',
+        'sums_fmt': 'SHA256SUMS-installer-%s.txt',
+    }
+
+
+def _from_api(get, mine, note, system=None):
+    spec = _asset_spec(system)
     note('请求 ' + RELEASES_API + '，读取已发布的版本')
     status, body = get(RELEASES_API)
     if status != 200:
@@ -119,10 +138,9 @@ def _from_api(get, mine, note):
             continue
         assets = [asset for asset in item.get('assets') or [] if isinstance(asset, dict)]
         installer = next((asset.get('browser_download_url') for asset in assets
-                          if str(asset.get('name', '')).startswith('CCGuard-Setup-')
-                          and str(asset.get('name', '')).endswith('.exe')), None)
+                          if re.fullmatch(spec['installer_re'], str(asset.get('name', '')))), None)
         sums = next((asset.get('browser_download_url') for asset in assets
-                     if str(asset.get('name', '')).startswith('SHA256SUMS-installer-')), None)
+                     if str(asset.get('name', '')).startswith(spec['sums_prefix'])), None)
         page = item.get('html_url')
         newer.append({'number': number, 'version': '.'.join(map(str, number)),
                       'name': str(item.get('name') or item.get('tag_name')),
@@ -134,17 +152,18 @@ def _from_api(get, mine, note):
     return newer
 
 
-def _release_entry(number, date='', notes=()):
+def _release_entry(number, date='', notes=(), system=None):
+    spec = _asset_spec(system)
     version = '.'.join(map(str, number))
     base = '%s/download/v%s/' % (RELEASES_PAGE, version)
     return {'number': number, 'version': version, 'name': 'CCGuard v' + version, 'date': date,
             'page_url': '%s/tag/v%s' % (RELEASES_PAGE, version),
-            'installer_url': base + 'CCGuard-Setup-%s.exe' % version,
-            'sums_url': base + 'SHA256SUMS-installer-%s.txt' % version,
+            'installer_url': base + (spec['installer_fmt'] % version),
+            'sums_url': base + (spec['sums_fmt'] % version),
             'notes': [str(item) for item in notes][:20]}
 
 
-def _from_pages(get, resolve, mine, note):
+def _from_pages(get, resolve, mine, note, system=None):
     """Fallback without the API: newest tag from the /releases/latest redirect, notes from that tag."""
     note('改为读取 ' + LATEST_PAGE + ' 的跳转，确定最新版本')
     final = resolve(LATEST_PAGE)
@@ -154,7 +173,7 @@ def _from_pages(get, resolve, mine, note):
         raise UpdateError('发布页没有给出最新版本')
     if latest <= mine:
         return []
-    entries = {latest: _release_entry(latest)}
+    entries = {latest: _release_entry(latest, system=system)}
     url = NOTES_RAW % '.'.join(map(str, latest))
     note('读取该版本附带的更新日志 ' + url)
     try:
@@ -166,11 +185,11 @@ def _from_pages(get, resolve, mine, note):
     for entry in data if isinstance(data, list) else []:
         number = parse_version(entry.get('version')) if isinstance(entry, dict) else None
         if number and mine < number <= latest and isinstance(entry.get('items'), list):
-            entries[number] = _release_entry(number, str(entry.get('date') or '')[:10], entry['items'])
+            entries[number] = _release_entry(number, str(entry.get('date') or '')[:10], entry['items'], system=system)
     return list(entries.values())
 
 
-def check(get=http_get, current=__version__, clock=time.time, resolve=http_final_url):
+def check(get=http_get, current=__version__, clock=time.time, resolve=http_final_url, system=None):
     """Newer published releases than `current`, newest first; never raises."""
     log = []
 
@@ -184,10 +203,10 @@ def check(get=http_get, current=__version__, clock=time.time, resolve=http_final
         if mine is None:
             raise UpdateError('当前版本号无法识别：%s' % current)
         try:
-            newer = _from_api(get, mine, note)
+            newer = _from_api(get, mine, note, system=system)
         except (UpdateError, urllib.error.URLError, OSError, ValueError) as error:
             note('GitHub 接口没有返回：%s' % _api_reason(error), False)
-            newer = _from_pages(get, resolve, mine, note)
+            newer = _from_pages(get, resolve, mine, note, system=system)
         newer.sort(key=lambda entry: entry['number'], reverse=True)
         for entry in newer:
             entry.pop('number')
@@ -237,13 +256,14 @@ def expected_hash(sums_text, name):
     raise UpdateError('校验文件里没有 %s' % name)
 
 
-def download_installer(release, folder, download=http_download):
+def download_installer(release, folder, download=http_download, system=None):
     """Download the release's installer into folder after verifying its SHA-256; returns the path."""
+    spec = _asset_spec(system)
     url, sums_url = release.get('installer_url'), release.get('sums_url')
     if not (allowed_url(url) and allowed_url(sums_url)):
         raise UpdateError('这个版本没有可校验的安装程序，请在发布页手动下载')
     name = url.rsplit('/', 1)[-1]
-    if not re.fullmatch(r'CCGuard-Setup-\d+\.\d+\.\d+\.exe', name):
+    if not re.fullmatch(spec['installer_re'], name):
         raise UpdateError('安装程序文件名不对：%s' % name)
     digest = expected_hash(download(sums_url, 64 * 1024).decode('utf-8', 'replace'), name)
     data = download(url)
@@ -258,12 +278,10 @@ def download_installer(release, folder, download=http_download):
     return target
 
 
-def install_command(installer, wait_pid):
-    """Hidden PowerShell that waits for CCGuard (pid) to exit, then runs the installer silently.
-
-    The installer refuses to start while CCGuard holds its mutex, so it must not run before we exit;
-    /RELAUNCH makes the installer start CCGuard again when it finishes.
-    """
+def install_command(installer, wait_pid, system=None):
+    """Windows: hidden PowerShell waits then runs installer silently. macOS: open verified DMG."""
+    if (system or platform.system()) == 'Darwin':
+        return ['open', str(installer)]
     path = str(installer).replace("'", "''")
     script = ("Wait-Process -Id %d -Timeout 60 -ErrorAction SilentlyContinue; "
               "Start-Process -FilePath '%s' -ArgumentList '/SILENT','/SUPPRESSMSGBOXES','/NORESTART','/RELAUNCH'"
@@ -271,13 +289,16 @@ def install_command(installer, wait_pid):
     return ['powershell.exe', '-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', script]
 
 
-def start_install(installer, wait_pid=None, popen=subprocess.Popen):
+def start_install(installer, wait_pid=None, popen=subprocess.Popen, system=None):
+    sys_name = system or platform.system()
+    if sys_name == 'Darwin':
+        return popen(install_command(installer, 0, system='Darwin'), close_fds=True)
     # CREATE_NO_WINDOW only. With DETACHED_PROCESS, Windows PowerShell gets no console at all and
     # quits at once without running the script, so the installer never started (v0.7.0/0.7.1 bug).
     # A no-window child still outlives CCGuard: Windows does not end children when the parent exits.
     flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
-    return popen(install_command(installer, os.getpid() if wait_pid is None else wait_pid), creationflags=flags,
-                 close_fds=True)
+    return popen(install_command(installer, os.getpid() if wait_pid is None else wait_pid, system='Windows'),
+                 creationflags=flags, close_fds=True)
 
 
 # ---------------------------------------------------------------------------------------------

@@ -51,3 +51,21 @@ ip.net.coffee 的 Claude Code 指南给出了稳定使用的做法，用户希�
 ## D12 暂时放行防火墙出站（2026-12-01）
 
 修订 D1：整机默认出站阻止在关掉代理使用游戏加速器等场景下会让本机完全断网。新增独立受限模块 `firewall_control.py`（监测引擎 `monitor.py` 仍保持 100% 只读无提权），仅在用户主动点击状态页“暂时放行出站 / 恢复出站阻止”、二次弹窗确认并通过 Windows 原生 UAC 授权后，才调用 `Set-NetFirewallProfile` 切换三档防火墙的 `DefaultOutboundAction`。放行前必须确认 Claude 桌面版（含后台进程与 `CoworkVMService`）已关闭并复核，关闭失败或复核仍运行时硬拦截中止，避免直连漏出。
+
+## D13 macOS 版定位与网络采集策略（2026-12-08）
+
+推出 macOS 版（首版仅支持 Apple Silicon `arm64`，macOS 13+），按 macOS 实际生态实现而不照搬 Windows 机制：
+1. **TUN 与分裂路由**：macOS 代理客户端普遍在 `utun*` 上启用 IPv4，而保留 `default -> en0` 并通过更具体的分裂网段路由（如 `1/8..128/1` 或 `0/1 + 128/1`）接管公网流量；系统自带的 iCloud / Continuity `utun` 只有链路本地地址。因此 `macos_probes.py` 按带 IPv4 地址或承载公网分裂路由识别代理 `utun*`，并用纯内存最长前缀匹配判定公网实际出接口，零发包、不写 IP。
+2. **Claude 桌面版检测**：通过 `ps` 与 CoreGraphics `CGWindowListCopyWindowInfo`（Layer 0 窗口几何信息）区分窗口可见与后台驻留，不需要辅助功能或屏幕录制权限；开机自启仅扫描并可逆禁用 `~/Library/LaunchAgents` 下的 Claude 条目。
+
+## D14 macOS PF 独立锚点控制（2026-12-08）
+
+macOS 内置应用防火墙只管入站，出站阻断依赖内核 PF，且普通用户默认无权读取 `/dev/pf`。为坚持 D1（日常监测无需管理员权限），`quickstart` 在 macOS 上默认 `expect_default_block: false`、`min_allow_rules: 0`；当配置未要求阻止或规则下限为 0 时记为正常，仅在用户主动开启校验且无法读 `/dev/pf` 时如实记 `unknown`。状态页“暂时放行出站 / 恢复出站阻止”只通过 macOS 原生管理员弹窗操作独立的 PF anchor `ccguard`，绝不覆盖 `/etc/pf.conf` 中的其他系统规则。
+
+## D15 macOS 独立菜单栏进程与系统原生字体（2026-12-08）
+
+macOS 顶部菜单栏使用独立后台子进程（`tray_mac.py`，`NSApplicationActivationPolicyAccessory` 无额外 Dock 图标），复用跨平台纯 Python 告警引擎 `tray_alerts.py` 与 `state.json`/`show.request`/`quit.request` 协议，使主进程异常退出时仍能发出“CCGuard 已停止”通知。界面字体在 macOS 直接使用系统自带的 `PingFang SC` 与 `SF Mono`，不再在 `.dmg` 中打包 18 MB 的 Noto Sans SC。
+
+## D16 Apple Silicon `.app` / `.dmg` 与软件内更新（2026-12-08）
+
+macOS 安装包由 GitHub Actions `macos-latest`（Apple Silicon）从源码构建 `CCGuard.app` 并打包为 `CCGuard-<version>-macOS-arm64.dmg`，使用 ad-hoc 签名（无付费 Apple Developer 证书）并附 `SHA256SUMS-macos-arm64-<version>.txt`，构建阶段自动挂载 DMG 并对包内 `.app` 执行 `--self-test`。应用内更新按系统与架构下载并校验对应 `.dmg` 哈希后用 `open` 挂载，由用户拖入“应用程序”完成替换。

@@ -209,5 +209,60 @@ class Autostart(unittest.TestCase):
         self.assertFalse(claude._approved_enabled(b'\x03' + bytes(11)))
 
 
+class MacOSClaude(unittest.TestCase):
+    MAC_APP = '/Applications/Claude.app/Contents/MacOS/Claude'
+    MAC_HELPER = '/Applications/Claude.app/Contents/Frameworks/Claude Helper.app/Contents/MacOS/Claude Helper'
+    MAC_CODE = '/Users/u/Library/Application Support/Claude/claude-code/2.1/claude'
+
+    def test_classify_macos_app_and_hosted_code(self):
+        procs = [(1, 0, '/sbin/launchd'), (10, 1, self.MAC_APP), (11, 10, self.MAC_HELPER),
+                 (12, 10, self.MAC_CODE), (20, 1, '/opt/homebrew/bin/claude')]
+        found = claude.classify(procs)
+        self.assertEqual(found['kind'], 'macos_app')
+        self.assertEqual(found['desktop'], [10, 11])
+        self.assertEqual(found['roots'], [10])
+        self.assertEqual(found['code'], [12])
+
+    def test_status_and_close_on_macos(self):
+        procs = [(10, 1, self.MAC_APP), (11, 10, self.MAC_HELPER), (12, 10, self.MAC_CODE)]
+        bg = claude.status(procs, window_pids=set(), system='Darwin')
+        self.assertTrue(bg['supported'])
+        self.assertTrue(bg['running'])
+        self.assertTrue(bg['background'])
+        self.assertEqual((bg['processes'], bg['code_sessions']), (2, 1))
+
+        runs, kills = [], []
+        res = claude.close(
+            procs,
+            run=lambda argv, **k: (runs.append(argv), subprocess.CompletedProcess(argv, 0))[1],
+            kill=lambda pid, sig: kills.append((pid, sig)),
+            sleep=lambda _s: None,
+            system='Darwin',
+        )
+        self.assertEqual(res['closed'], 1)
+        self.assertEqual(runs[0][0], 'osascript')
+        self.assertEqual([pid for pid, _ in kills], [10, 11, 12])
+
+    def test_launch_agents_autostart_and_disable(self):
+        import plistlib
+        with tempfile.TemporaryDirectory() as folder:
+            d = Path(folder)
+            p_claude = d / 'com.anthropic.claudefordesktop.plist'
+            p_claude.write_bytes(plistlib.dumps({'Label': 'com.anthropic.claudefordesktop', 'RunAtLoad': True}))
+            p_other = d / 'com.example.other.plist'
+            p_other.write_bytes(plistlib.dumps({'Label': 'com.example.other', 'RunAtLoad': True}))
+            entries = claude.autostart(system='Darwin', launch_agents_dir=d)
+            self.assertEqual([e['id'] for e in entries], ['launchagent:com.anthropic.claudefordesktop.plist'])
+            self.assertTrue(entries[0]['enabled'])
+            claude.disable_autostart(entries[0]['id'], launch_agents_dir=d,
+                                     run=lambda argv, **k: subprocess.CompletedProcess(argv, 0))
+            updated = plistlib.loads(p_claude.read_bytes())
+            self.assertTrue(updated['Disabled'])
+            self.assertFalse(updated['RunAtLoad'])
+            self.assertFalse(claude.autostart(system='Darwin', launch_agents_dir=d)[0]['enabled'])
+            with self.assertRaises(claude.ClaudeAppError):
+                claude.disable_autostart('launchagent:com.example.other.plist', launch_agents_dir=d)
+
+
 if __name__ == '__main__':
     unittest.main()

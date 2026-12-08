@@ -6,6 +6,8 @@
 """
 import io
 import json
+import platform
+import subprocess
 import sys
 from pathlib import Path
 
@@ -13,6 +15,16 @@ APP_NAME = 'CCGuard'
 
 
 def show_error(message):
+    if platform.system() == 'Darwin':
+        try:
+            escaped = str(message).replace('\\', '\\\\').replace('"', '\\"').replace('\n', ' ')
+            subprocess.run(
+                ['osascript', '-e', 'display alert "%s" message "%s" as critical' % (APP_NAME, escaped)],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10,
+            )
+            return
+        except Exception:
+            pass
     try:
         import tkinter.messagebox as messagebox
         messagebox.showerror(APP_NAME, message)
@@ -20,28 +32,45 @@ def show_error(message):
         pass
 
 
-def self_test(output):
+def self_test(output, system=None):
     """Everything the panel needs at runtime, checked without a window or the network."""
     import monitor
     from version import __version__
-    report = {'frozen': monitor.FROZEN, 'version': __version__, 'checks': {}}
+    sys_name = system or platform.system()
+    report = {'frozen': monitor.FROZEN, 'version': __version__, 'platform': sys_name, 'checks': {}}
     checks = report['checks']
-    for name in ('monitor_webview', 'monitor_gui', 'monitor_history', 'monitor_guide', 'ip_score', 'app_update',
-                 'version', 'claude_app', 'claude_code_guide', 'firewall_control', 'webview', 'tkinter'):
+    modules = ['monitor_webview', 'monitor_gui', 'monitor_history', 'monitor_guide', 'ip_score', 'app_update',
+               'version', 'claude_app', 'claude_code_guide', 'firewall_control', 'webview', 'tkinter']
+    if sys_name == 'Darwin':
+        modules.extend(['macos_probes', 'tray_alerts', 'tray_mac', 'AppKit'])
+    for name in modules:
         try:
             __import__(name)
             checks['import ' + name] = True
         except Exception as error:
             checks['import ' + name] = 'error: %s' % error
-    for relative in ('panel.html', 'panel.css', 'panel.js', 'release-notes.json', 'fonts/NotoSansSC-VF.ttf', 'fonts/OFL.txt',
-                     'tray.ps1', 'tray-alerts.ps1', 'notifier-shortcut.ps1',
-                     'icon-ok.ico', 'icon-fail.ico', 'logo-ok.png', 'logo-unknown.png'):
+    if sys_name == 'Darwin':
+        assets = ('panel.html', 'panel.css', 'panel.js', 'release-notes.json',
+                  'logo-ok.png', 'logo-degraded.png', 'logo-fail.png', 'logo-unknown.png')
+    else:
+        assets = ('panel.html', 'panel.css', 'panel.js', 'release-notes.json',
+                  'fonts/NotoSansSC-VF.ttf', 'fonts/OFL.txt',
+                  'tray.ps1', 'tray-alerts.ps1', 'notifier-shortcut.ps1',
+                  'icon-ok.ico', 'icon-fail.ico', 'logo-ok.png', 'logo-unknown.png')
+    for relative in assets:
         checks['asset ' + relative] = (monitor.ICON_DIR / relative).is_file()
-    try:
-        import webview.platforms.winforms  # noqa: F401  (needs pythonnet and the .NET runtime)
-        checks['import webview.platforms.winforms'] = True
-    except Exception as error:
-        checks['import webview.platforms.winforms'] = 'error: %s' % error
+    if sys_name == 'Darwin':
+        try:
+            import webview.platforms.cocoa  # noqa: F401
+            checks['import webview.platforms.cocoa'] = True
+        except Exception as error:
+            checks['import webview.platforms.cocoa'] = 'error: %s' % error
+    else:
+        try:
+            import webview.platforms.winforms  # noqa: F401  (needs pythonnet and the .NET runtime)
+            checks['import webview.platforms.winforms'] = True
+        except Exception as error:
+            checks['import webview.platforms.winforms'] = 'error: %s' % error
     import app_update
     notes = app_update.release_notes()
     checks['release notes match version'] = bool(notes) and notes[0]['version'] == __version__

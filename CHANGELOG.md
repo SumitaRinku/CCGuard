@@ -2,6 +2,17 @@
 
 每个版本给出主要变化与验证方式；逐次提交的细节见 git 历史。面向用户的简短更新日志在 `assets/monitor/release-notes.json`，面板“关于”页显示。
 
+## Unreleased
+
+- 新增 macOS（Apple Silicon `arm64`，macOS 13+）移植支持：
+  - 新增 `scripts/macos_probes.py` 只读采集器：`ps` 进程识别、`ifconfig` 识别代理 IPv4/路由 `utun*`（排除系统链路本地 `utun`）与活跃物理网卡、`netstat -rn -f inet` 纯内存最长前缀匹配识别分裂默认路由（如 `1/8..128/1`）、`networksetup` / `scutil --dns` DNS 与 IPv6 检测、`pfctl` 只读探测（无权访问 `/dev/pf` 时不弹提权提示，按配置决定 `ok` 或 `unknown`）。
+  - 扩展 `scripts/monitor.py`：支持 macOS 预设（含 Shadowrocket、Surge、Stash 及常见客户端 `~/Library/Application Support/...` 默认配置路径）、`~/Library/Application Support/CCGuard/monitor.json`、LaunchAgent（`~/Library/LaunchAgents/io.github.sumitarinku.ccguard.plist`）开机自启、`quickstart` 默认 `expect_default_block: false`，以及 `tray-helper` 菜单栏子进程入口。
+  - 新增 `scripts/tray_alerts.py`（跨平台纯 Python 告警状态机）与 `scripts/tray_mac.py`（`NSStatusBar` 独立菜单栏进程，Accessory 模式无多余 Dock 图标，支持恢复面板、暂停提醒、退出确认与 `UNUserNotificationCenter`/`osascript` 通知）。
+  - 扩展 `scripts/claude_app.py`：通过 `ps` 与 CoreGraphics `CGWindowListCopyWindowInfo`（Layer 0，无需屏幕录制/辅助功能权限）识别 macOS `Claude.app` 前后台与托管 Claude Code 会话，支持关闭及禁用 `~/Library/LaunchAgents` 自启项。
+  - 扩展 `scripts/firewall_control.py`：新增独立 PF anchor `ccguard` 控制与免提权 `/etc/pf.conf` + `/etc/pf.anchors/ccguard` 就绪检测。
+  - 适配面板与构建：WebView（`cocoa` / WKWebView）、tkinter 回退、`fcntl.flock` 单实例锁、`Cmd+1..7`/`Cmd+R` 快捷键、原生 `PingFang SC`/`SF Mono` 字体栈、`packaging/ccguard_macos.spec`、`tools/build_macos.py`（ad-hoc 签名 `.app` 与 `CCGuard-<version>-macOS-arm64.dmg`）、`scripts/app_update.py` DMG 校验与打开，以及 `Tests`（加入 `macos-latest`）与 `macOS installer` GitHub Actions 工作流。
+- 验证：本机 macOS 27.0.1（`arm64`，Python 3.14.7）通过 `python3 -m unittest discover -s tests` 393 项测试（9 项 Windows 专属跳过）、`compileall`，并实机跑通 `detect` / `quickstart --no-launch` / `check`；本机未装 `node` 与 `pyinstaller`/`pywebview`，页面 Node 测试与 DMG 构建待推送后由 GitHub Actions 实机验证。
+
 ## 0.9.1（2026-12-01）
 
 - 发布：本仓库 `v0.9.1`（提交 `2bfaaf4`）。`CCGuard-Setup-0.9.1.exe` SHA-256 `6585e3c7d61d4e8e170d108406d27c05b24387f3ab5487a43d06663e0ff0d710`，另附 `SHA256SUMS-installer-0.9.1.txt`；下载回的资产哈希一致。发布构建（`#46574641974`）通过打包自检、静默安装、安装后自检、静默卸载；推送 CI（`Tests` `#46574425273`、`Windows installer` `#46574425310`）通过。

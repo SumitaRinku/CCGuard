@@ -208,7 +208,7 @@ class Entry(unittest.TestCase):
     def test_self_test_reports_each_item(self):
         with tempfile.TemporaryDirectory() as folder:
             report = Path(folder) / 'r.json'
-            app.self_test(report)
+            app.self_test(report, system='Windows')
             data = json.loads(report.read_text(encoding='utf-8'))
         self.assertFalse(data['frozen'])
         for key in ('import monitor_webview', 'asset panel.html', 'asset tray.ps1'):

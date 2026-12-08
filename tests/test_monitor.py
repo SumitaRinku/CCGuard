@@ -356,7 +356,7 @@ class MultiClientConfig(unittest.TestCase):
     def test_empty_runtime_config_skips_core_checks_when_nothing_is_found(self):
         cfg = m.validate_config(self.cfg(runtime_config=''))
         # Isolated from the test machine: a real FlClash install would otherwise be discovered.
-        with patch.dict(os.environ, {'APPDATA': str(self.dir / 'empty-appdata')}):
+        with patch.dict(os.environ, {'APPDATA': str(self.dir / 'empty-appdata'), 'HOME': str(self.dir / 'empty-home')}):
             state = m.state_of(cfg, FakeProviders(raw_state()))
         states = {check['id']: check['state'] for check in state['checks']}
         self.assertEqual(states['core_ipv6'], 'unknown')
@@ -559,9 +559,10 @@ class Evidence(unittest.TestCase):
         return {check['id']: check for check in m.evaluate(self.cfg, raw, core or CORE_OK)}
 
     def test_every_check_has_a_source_and_evidence(self):
+        expected = m.sources_for()
         for raw in (raw_state(), {}, None, raw_state(processes=['explorer'], routes=[])):
             for check in m.evaluate(self.cfg, raw, CORE_OK if raw else m._empty_core()):
-                self.assertEqual(check['source'], m.SOURCES[check['id']])
+                self.assertEqual(check['source'], expected[check['id']])
                 self.assertTrue(check['evidence'], check['id'])
                 self.assertTrue(all(isinstance(line, str) and line for line in check['evidence']))
 
@@ -756,9 +757,13 @@ class TrayScript(unittest.TestCase):
 
     def test_quit_file_is_passed(self):
         cfg = {'alerts': {'interval_seconds': 5, 'cooldown_seconds': 120}}
-        argv = m.tray_argv('s.json', '', cfg, 'show.req', quit_file='quit.req')
+        argv = m.tray_argv('s.json', '', cfg, 'show.req', quit_file='quit.req', system='Windows')
         self.assertEqual(argv[argv.index('-QuitFile') + 1], 'quit.req')
-        self.assertNotIn('-QuitFile', m.tray_argv('s.json', '', cfg))
+        self.assertNotIn('-QuitFile', m.tray_argv('s.json', '', cfg, system='Windows'))
+        mac_argv = m.tray_argv('s.json', '', cfg, 'show.req', quit_file='quit.req', system='Darwin')
+        self.assertIn('tray-helper', mac_argv)
+        self.assertEqual(mac_argv[mac_argv.index('--quit-file') + 1], 'quit.req')
+        self.assertNotIn('--quit-file', m.tray_argv('s.json', '', cfg, system='Darwin'))
 
     def test_quit_asks_first_and_then_tells_the_panel(self):
         self.assertIn('[string]$QuitFile', self.TRAY)
@@ -971,6 +976,88 @@ class Autostart(unittest.TestCase):
 
     def test_cli_autostart_enable_requires_config(self):
         self.assertEqual(m.main(['autostart-enable']), 2)
+
+
+class MacOSMonitor(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_default_config_path_uses_application_support_on_macos(self):
+        with patch.object(m.platform, 'system', return_value='Darwin'), \
+                patch.dict(os.environ, {'HOME': str(self.dir)}, clear=True):
+            self.assertEqual(m.default_config_path(), self.dir / 'Library' / 'Application Support' / 'CCGuard' / 'monitor.json')
+
+    def test_launch_agent_autostart_enable_status_disable(self):
+        cfg_path = write_config(self.dir, config(self.dir))
+        plist_path = self.dir / 'Library' / 'LaunchAgents' / (m.LAUNCH_AGENT_LABEL + '.plist')
+        with patch.object(m.platform, 'system', return_value='Darwin'), \
+                patch.dict(os.environ, {'HOME': str(self.dir)}, clear=True):
+            self.assertFalse(m.autostart_status()['enabled'])
+            res = m.enable_autostart(cfg_path)
+            self.assertTrue(res['registered'])
+            self.assertTrue(plist_path.is_file())
+            self.assertTrue(m.autostart_status()['enabled'])
+            removed = m.disable_autostart()
+            self.assertTrue(removed['removed'])
+            self.assertFalse(plist_path.exists())
+            self.assertFalse(m.disable_autostart()['removed'])
+
+    def test_disable_autostart_refuses_foreign_plist(self):
+        plist_path = self.dir / 'foreign.plist'
+        plist_path.write_bytes(m.plistlib.dumps({'Label': 'com.other.app'}))
+        with patch.object(m.platform, 'system', return_value='Darwin'):
+            with self.assertRaises(m.MonitorError):
+                m.disable_autostart(path=plist_path)
+            self.assertTrue(plist_path.is_file())
+
+    def test_macos_evaluate_split_route_and_pf_permission_denied(self):
+        cfg = config(self.dir)
+        cfg['firewall']['expect_default_block'] = False
+        cfg['firewall']['min_allow_rules'] = 0
+        raw = {
+            'platform': 'Darwin',
+            'processes': ['FlClashCore'],
+            'adapters': [
+                {'Name': 'utun6', 'InterfaceDescription': 'macOS TUN', 'Status': 'Up', 'is_tun': True, 'is_physical': False},
+                {'Name': 'en0', 'InterfaceDescription': 'Wi-Fi', 'Status': 'Up', 'is_tun': False, 'is_physical': True},
+            ],
+            'routes': [
+                {'InterfaceAlias': 'utun6', 'RouteMetric': 0, 'InterfaceMetric': 0, 'kind': 'split', 'split_count': 8},
+                {'InterfaceAlias': 'en0', 'RouteMetric': 1, 'InterfaceMetric': 0, 'kind': 'default'},
+            ],
+            'firewall': None,
+            'rules': None,
+            'pf_permission_denied': True,
+            'dns': [{'InterfaceAlias': 'en0', 'ServerAddresses': ['198.18.0.2']}],
+            'ipv6': [{'Name': 'en0', 'Enabled': False}],
+        }
+        checks = {c['id']: c for c in m.evaluate(cfg, raw, CORE_OK)}
+        self.assertEqual(checks['tun_adapter']['state'], 'ok')
+        self.assertEqual(checks['default_route']['state'], 'ok')
+        self.assertEqual(checks['firewall_block']['state'], 'ok')
+        self.assertEqual(checks['firewall_block']['code'], 'DEFAULT_OUTBOUND_NOT_REQUIRED')
+        self.assertEqual(checks['guardian_rules']['state'], 'ok')
+        self.assertEqual(checks['guardian_rules']['code'], 'GUARDIAN_RULES_NOT_CHECKED')
+        body = json.dumps(checks, ensure_ascii=False)
+        self.assertIsNone(re.search(r'\b\d{1,3}(\.\d{1,3}){3}\b', body))
+
+        cfg['firewall']['expect_default_block'] = True
+        cfg['firewall']['min_allow_rules'] = 1
+        strict_checks = {c['id']: c for c in m.evaluate(cfg, raw, CORE_OK)}
+        self.assertEqual(strict_checks['firewall_block']['state'], 'unknown')
+        self.assertIn('/dev/pf', ''.join(strict_checks['firewall_block']['evidence']))
+        self.assertEqual(strict_checks['guardian_rules']['state'], 'unknown')
+
+    def test_quickstart_on_darwin_defaults_expect_default_block_false(self):
+        out = self.dir / 'monitor.json'
+        with patch.object(m.platform, 'system', return_value='Darwin'):
+            cfg, _, created = m.quickstart_config(out, providers=FakeProviders({'platform': 'Darwin', 'processes': ['FlClashCore'], 'adapters': []}))
+        self.assertTrue(created)
+        self.assertFalse(cfg['firewall']['expect_default_block'])
 
 
 class Quickstart(unittest.TestCase):

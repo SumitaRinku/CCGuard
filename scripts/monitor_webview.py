@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import platform
 import shutil
+import subprocess
 import tempfile
 import threading
 import time
@@ -33,8 +34,20 @@ HISTORY_WINDOWS = (DAY, 7 * DAY)
 
 
 def set_native_icon(window, state_name):
-    """Title-bar/taskbar icon from the state .ico (WinForms would show python.exe's icon)."""
-    if platform.system() != 'Windows':
+    """Title-bar/taskbar icon on Windows or Dock icon on macOS."""
+    sys_name = platform.system()
+    if sys_name == 'Darwin':
+        try:
+            import AppKit
+            path = str(engine.ICON_DIR / ('logo-' + state_name + '.png'))
+            img = AppKit.NSImage.alloc().initWithContentsOfFile_(path)
+            if img is not None:
+                AppKit.NSApplication.sharedApplication().setApplicationIconImage_(img)
+                return True
+        except Exception:
+            return False
+        return False
+    if sys_name != 'Windows':
         return False
     try:
         import ctypes
@@ -86,6 +99,19 @@ def closing_handler(window, flags, start=None):
     return on_closing
 
 
+def bring_to_front_macos(window):
+    """Activate the macOS app and raise the Cocoa window."""
+    try:
+        import AppKit
+        AppKit.NSApplication.sharedApplication().activateIgnoringOtherApps_(True)
+        native = getattr(window, 'native', None)
+        if native is not None and hasattr(native, 'makeKeyAndOrderFront_'):
+            native.makeKeyAndOrderFront_(None)
+        return True
+    except Exception:
+        return False
+
+
 def bring_to_front(hwnd, user32=None):
     """Restore the window and put it above other windows, then give it focus.
 
@@ -107,6 +133,14 @@ def bring_to_front(hwnd, user32=None):
         return True
     except Exception:
         return False
+
+
+def _default_open_file():
+    if hasattr(os, 'startfile'):
+        return os.startfile
+    if platform.system() == 'Darwin':
+        return lambda path: subprocess.Popen(['open', str(path)])
+    return None
 
 
 def window_handle(window):
@@ -185,7 +219,7 @@ class PanelApi:
             'enable': lambda: engine.enable_autostart(self._config_path),
             'disable': engine.disable_autostart,
         }
-        self._open_file = open_file or getattr(os, 'startfile', None)
+        self._open_file = open_file or _default_open_file()
         self._clock = clock
         self._log = shared.LogBuffer()
         self._states = {}
@@ -312,10 +346,12 @@ class PanelApi:
         return self._ip
 
     def about(self):
+        sys_name = platform.system()
         return {
             'version': app_update.__version__,
             'author': app_update.AUTHOR,
             'license': app_update.LICENSE,
+            'platform': 'macos' if sys_name == 'Darwin' else ('windows' if sys_name == 'Windows' else 'other'),
             'repo_url': app_update.REPO_URL,
             'issues_url': app_update.ISSUES_URL,
             'releases_url': app_update.RELEASES_PAGE,
@@ -374,10 +410,12 @@ class PanelApi:
         return {'ok': True, 'message': '已关闭 Claude 开机自启', 'entries': self._claude.autostart()}
 
     def open_startup_settings(self):
+        target = ('x-apple.systempreferences:com.apple.LoginItems-Settings.extension'
+                  if platform.system() == 'Darwin' else 'ms-settings:startupapps')
         try:
             if self._open_file is None:
                 raise OSError
-            self._open_file('ms-settings:startupapps')
+            self._open_file(target)
         except OSError:
             return {'ok': False, 'message': '无法打开系统的启动应用设置'}
         return {'ok': True, 'message': '已打开系统的启动应用设置'}
@@ -434,6 +472,9 @@ class PanelApi:
             self._start_install(target)
         except Exception as error:
             return {'ok': False, 'message': '更新没有安装：' + str(error)}
+        if Path(target).suffix.lower() == '.dmg':
+            self._note('更新', '已校验并打开 %s 安装镜像，请将 CCGuard 拖入“应用程序”' % release['version'])
+            return {'ok': True, 'message': '已打开 %s 安装包，请将 CCGuard 拖入“应用程序”后重新打开' % release['version']}
         self._note('更新', '开始安装 %s，CCGuard 将退出并在安装后重新打开' % release['version'])
         if self._on_close is not None:
             threading.Timer(0.8, self._on_close, args=('exit',)).start()
@@ -697,7 +738,7 @@ def run(cfg, config_path, tray=False, start_hidden=False, webview=None):
     quit_path = state_dir / 'quit.request'
     store = engine.Store(cfg, state_path)
     box = {'child': engine.spawn_tray(state_path, '', cfg, show_file=show_path, quit_file=quit_path)
-           if tray and platform.system() == 'Windows' else None}
+           if tray and platform.system() in ('Windows', 'Darwin') else None}
 
     def tray_alive():
         return box['child'] is not None and box['child'].poll() is None
@@ -774,7 +815,10 @@ def run(cfg, config_path, tray=False, start_hidden=False, webview=None):
                 flags['visible'] = True
                 window.show()
                 window.restore()
-                bring_to_front(window_handle(window))
+                if platform.system() == 'Darwin':
+                    bring_to_front_macos(window)
+                else:
+                    bring_to_front(window_handle(window))
             if box['child'] is not None and box['child'].poll() is not None:
                 box['child'] = None
                 if quit_path.exists():
@@ -786,8 +830,9 @@ def run(cfg, config_path, tray=False, start_hidden=False, webview=None):
             store.stop.wait(1.0)
 
     try:
-        webview.start(watcher, gui='edgechromium' if platform.system() == 'Windows' else None,
-                      private_mode=True)
+        gui_backend = ('edgechromium' if platform.system() == 'Windows'
+                       else ('cocoa' if platform.system() == 'Darwin' else None))
+        webview.start(watcher, gui=gui_backend, private_mode=True)
     except Exception as error:
         stop_everything()
         shared.release_single_instance()

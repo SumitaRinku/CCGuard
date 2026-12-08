@@ -463,9 +463,14 @@ class ClaudeAndUpdates(Base):
         opened = []
         self.api._open_file = opened.append
         self.api._open_url = lambda url: opened.append(url) or True
-        self.assertTrue(self.api.open_startup_settings()['ok'])
+        with patch.object(web.platform, 'system', return_value='Windows'):
+            self.assertTrue(self.api.open_startup_settings()['ok'])
+        with patch.object(web.platform, 'system', return_value='Darwin'):
+            self.assertTrue(self.api.open_startup_settings()['ok'])
         self.assertTrue(self.api.open_claude_code_guide()['ok'])
-        self.assertEqual(opened, ['ms-settings:startupapps', 'https://ip.net.coffee/claude/claudecode.html'])
+        self.assertEqual(opened, ['ms-settings:startupapps',
+                                  'x-apple.systempreferences:com.apple.LoginItems-Settings.extension',
+                                  'https://ip.net.coffee/claude/claudecode.html'])
 
     def test_checklist_uses_monitor_checks_and_exit_score(self):
         self.store.state = dict(failing_state(), checks=[{'id': 'dns_hijack', 'state': 'ok'}, {'id': 'dns_servers', 'state': 'ok'}])
@@ -534,6 +539,20 @@ class ClaudeAndUpdates(Base):
             self.assertTrue(self.api.install_update()['ok'])
         self.assertEqual(steps, [('download', '9.9.9'), ('install', Path('setup.exe'))])
         self.assertEqual(closed, ['exit'])
+
+    def test_installed_macos_app_opens_dmg_without_exiting(self):
+        steps = []
+        self.api._frozen = True
+        self.api._download = lambda release, folder: steps.append(('download', release['version'])) or Path('CCGuard.dmg')
+        self.api._start_install = lambda path: steps.append(('open', path))
+        closed = []
+        self.api._bind(object(), closed.append)
+        self.api._update = {'ok': True, 'update': True, 'latest': '9.9.9', 'releases': [{'version': '9.9.9'}]}
+        res = self.api.install_update()
+        self.assertTrue(res['ok'])
+        self.assertIn('应用程序', res['message'])
+        self.assertEqual(steps, [('download', '9.9.9'), ('open', Path('CCGuard.dmg'))])
+        self.assertEqual(closed, [])
 
 
 class FirewallToggle(Base):
@@ -729,12 +748,15 @@ class Closing(unittest.TestCase):
 class TrayOwner(unittest.TestCase):
     def test_tray_is_told_which_process_owns_it(self):
         cfg = {'alerts': {'interval_seconds': 5, 'cooldown_seconds': 120}}
-        argv = engine.tray_argv('s.json', '', cfg, 'show.req')
+        argv = engine.tray_argv('s.json', '', cfg, 'show.req', system='Windows')
         self.assertEqual(argv[argv.index('-OwnerPid') + 1], str(engine.os.getpid()))
         self.assertEqual(argv[argv.index('-ShowFile') + 1], 'show.req')
-        argv = engine.tray_argv('s.json', '', cfg, owner_pid=42)
+        argv = engine.tray_argv('s.json', '', cfg, owner_pid=42, system='Windows')
         self.assertEqual(argv[argv.index('-OwnerPid') + 1], '42')
         self.assertNotIn('-ShowFile', argv)
+        mac_argv = engine.tray_argv('s.json', '', cfg, 'show.req', owner_pid=42, system='Darwin')
+        self.assertEqual(mac_argv[mac_argv.index('--owner-pid') + 1], '42')
+        self.assertEqual(mac_argv[mac_argv.index('--show-file') + 1], 'show.req')
 
     def test_tray_exits_when_its_owner_is_gone(self):
         tray = (ASSETS / 'tray.ps1').read_text(encoding='utf-8-sig')

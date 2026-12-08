@@ -8,6 +8,7 @@
 
 <p>
   <img alt="Windows 10/11" src="https://img.shields.io/badge/Windows-10%2F11-0078D4?style=flat-square">
+  <img alt="macOS Apple Silicon" src="https://img.shields.io/badge/macOS-Apple%20Silicon-111111?style=flat-square">
   <img alt="GPL-3.0-only" src="https://img.shields.io/badge/License-GPL--3.0--only-2E7D32?style=flat-square">
   <a href="https://github.com/SumitaRinku/CCGuard/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/SumitaRinku/CCGuard?style=flat-square"></a>
 </p>
@@ -22,7 +23,7 @@
 
 Claude 会根据访问来源做风控。出口 IP 中途变化、真实 IP 或 DNS 从代理旁边漏出去、网页走 IPv6 绕过代理，都会让账号看起来同时来自不同地方，是触发风控的常见原因。
 
-CCGuard 盯住 Windows 上让流量始终走同一个代理出口的那些设置：代理核心、TUN、默认路由、防火墙默认阻止、DNS 和 IPv6。任何一项失效，托盘图标变色并弹出通知，点开就能看到原因和修复步骤。出口评分则告诉你当前出口 IP 本身是否干净。
+CCGuard 盯住 Windows 与 macOS 上让流量始终走同一个代理出口的那些设置：代理核心、TUN、默认路由、防火墙默认阻止、DNS 和 IPv6。任何一项失效，托盘／菜单栏图标变色并弹出通知，点开就能看到原因和修复步骤。出口评分则告诉你当前出口 IP 本身是否干净。
 
 CCGuard 自己不连接 Claude，也不改系统设置：10 项检查只读本机，可以一直开着。
 
@@ -73,26 +74,28 @@ CCGuard 自己不连接 Claude，也不改系统设置：10 项检查只读本�
 
 ### 1. 准备
 
-- Windows 10 / 11
-- 代理客户端已经在运行，TUN 和防火墙已按你的方案部署
+- Windows 10 / 11，或 macOS 13+（Apple Silicon）
+- 代理客户端已经在运行，TUN（和可选的防火墙规则）已按你的方案部署
 
 ### 2. 安装
 
-**安装程序（推荐）**：下载 [`CCGuard-Setup-0.9.1.exe`](https://github.com/SumitaRinku/CCGuard/releases/download/v0.9.1/CCGuard-Setup-0.9.1.exe)，双击安装。不需要 Python，也不需要管理员：程序装到当前用户的 `%LOCALAPPDATA%\Programs\CCGuard`，带开始菜单和桌面图标，可在“设置 → 应用 → 已安装的应用”里卸载。卸载会删掉程序、快捷方式和开机自启项，保留你的 `monitor.json` 与 `history.jsonl`。
+**Windows 安装程序（推荐）**：下载 [`CCGuard-Setup-0.9.1.exe`](https://github.com/SumitaRinku/CCGuard/releases/download/v0.9.1/CCGuard-Setup-0.9.1.exe)，双击安装。不需要 Python，也不需要管理员：程序装到当前用户的 `%LOCALAPPDATA%\Programs\CCGuard`，带开始菜单和桌面图标，可在“设置 → 应用 → 已安装的应用”里卸载。卸载会删掉程序、快捷方式和开机自启项，保留你的 `monitor.json` 与 `history.jsonl`。
 
-安装程序由 GitHub Actions 从源码构建，安装、自检、卸载验证通过后才附到 Release，同目录的 `SHA256SUMS-installer-0.9.1.txt` 可核对哈希。安装程序没有代码签名，首次运行时 Windows SmartScreen 可能提示“Windows 已保护你的电脑”，点“更多信息 → 仍要运行”即可。
+**macOS 安装包（Apple Silicon）**：在 [Releases](https://github.com/SumitaRinku/CCGuard/releases) 下载 `CCGuard-<版本>-macOS-arm64.dmg`，双击打开并将 `CCGuard.app` 拖入“应用程序”（`/Applications`）。使用 ad-hoc 签名，首次打开如提示未验证开发者，可在“系统设置 → 隐私与安全性”点击“仍要打开”（或核对 `SHA256SUMS-macos-arm64-*.txt` 后执行 `xattr -dr com.apple.quarantine /Applications/CCGuard.app`）。
 
-**源码运行**：需要 Python 3.10+（官方安装包通常自带 tkinter）。下载 Release 页的 “Source code (zip)” 或克隆仓库：
+Windows 安装程序与 macOS DMG 均由 GitHub Actions 从源码构建并通过自检，同目录附 `SHA256SUMS-*.txt` 可核对哈希。Windows 版首次运行时 SmartScreen 可能提示“Windows 已保护你的电脑”，点“更多信息 → 仍要运行”即可。
+
+**源码运行**：需要 Python 3.10+（Windows 官方安装包通常自带 tkinter）。下载 Release 页的 “Source code (zip)” 或克隆仓库：
 
 ```powershell
 git clone https://github.com/SumitaRinku/CCGuard.git
 ```
 
-然后双击根目录的 `CCGuard.pyw`（无控制台）或 `CCGuard.cmd`（找不到 `pythonw` / `pyw` 时回退到 `python` / `py`，会短暂闪一下控制台）。想要 WebView 新界面，先执行 `python -m pip install -r requirements-desktop.txt` 安装 pywebview（Windows 10/11 自带 Edge WebView2）；不装也能用，会自动用 tkinter 面板。
+Windows 双击根目录的 `CCGuard.pyw`（无控制台）或 `CCGuard.cmd`；macOS 运行 `python3 scripts/monitor.py quickstart`。想要 WebView 新界面，先执行 `python3 -m pip install -r requirements-desktop.txt` 安装 pywebview（Windows 10/11 自带 Edge WebView2，macOS 自带 WKWebView）；不装也能用，会自动用 tkinter 面板。
 
 ### 3. 首次启动
 
-从开始菜单、桌面或 `CCGuard.pyw` 打开。首次运行会自动识别主机名、代理客户端和 TUN 网卡，生成 `%LOCALAPPDATA%\CCGuard\monitor.json` 并打开面板，不需要命令行。再次打开不会开第二个窗口；已在运行时会提示从托盘打开。
+从开始菜单 / 应用程序或 `quickstart` 打开。首次运行会自动识别主机名、代理客户端和 TUN 网卡，在默认位置生成 `monitor.json`（Windows 为 `%LOCALAPPDATA%\CCGuard\monitor.json`，macOS 为 `~/Library/Application Support/CCGuard/monitor.json`）并打开面板，不需要命令行。再次打开不会开第二个窗口；已在运行时会提示从托盘或顶部菜单栏打开。
 
 ### 4. 命令行启动（等价）
 

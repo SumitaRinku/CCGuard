@@ -1,27 +1,27 @@
 # 实时监测与通知（本机只读面板）
 
-目标是降低 Claude 风控风险：持续确认 Windows 上的流量始终走同一个代理出口，没有真实 IP、DNS 或 IPv6 泄露；任何一项失效时用托盘和系统通知提醒。
+目标是降低 Claude 风控风险：持续确认 Windows 与 macOS 上的流量始终走同一个代理出口，没有真实 IP、DNS 或 IPv6 泄露；任何一项失效时用托盘／菜单栏和系统通知提醒。
 
 ## 用途与边界
 
-- **只读**：不修改防火墙、不重启代理核心、不改任何配置，不调用 `Set-*`。
+- **只读**：监测引擎不修改防火墙、不重启代理核心、不改任何配置，不调用 `Set-*`。
 - **监测不联网**：10 项检查只读本机。联网的只有手动点的[出口评分](#exit-score)和检查更新，都不连接 Claude。
-- **不需要管理员**：以普通用户运行，不做任何需要提权的操作。
-- **只支持 Windows 10/11**。
+- **不需要管理员**：以普通用户运行，日常监测不做任何需要提权的操作。
+- **支持系统**：Windows 10/11，以及 macOS 13+（Apple Silicon `arm64`）。
 
 ## 支持范围
 
 | 项目 | 说明 |
 | --- | --- |
-| 系统 | Windows 10/11，PowerShell 5.1 |
-| 代理客户端 | FlClash、Clash Verge Rev、Clash Nyanpasu、Clash for Windows、Mihomo / Clash.Meta、sing-box、Hiddify、v2rayN、NekoRay / NekoBox；也可自定义进程名与 TUN 名称片段 |
+| 系统 | Windows 10/11（PowerShell 5.1）；macOS 13+（Apple Silicon `arm64`） |
+| 代理客户端 | FlClash、Clash Verge Rev、Clash Nyanpasu、Clash for Windows、Mihomo / Clash.Meta / Clash Party / ClashX Meta、sing-box / SFM、Hiddify、v2rayN / V2rayU、NekoRay / NekoBox、Shadowrocket、Surge、Stash；也可自定义进程名与 TUN 名称片段 |
 | Python | 3.10+；核心只用标准库。WebView 面板可选依赖 pywebview（`requirements-desktop.txt`，BSD 许可），未安装时自动回退 tkinter |
-| 依赖服务 | 无；不安装服务、不建计划任务；默认不写开机自启，可选开启一个当前用户 Startup 快捷方式 |
-| 界面 | `gui --ui auto`（默认）优先 WebView 桌面面板（pywebview + Edge WebView2，页面 `assets/monitor/panel.*`，经 JS 桥接调用 Python，不开端口、不发网络请求），不可用时回退 tkinter 面板；`--ui web`／`--ui tk` 强制其一。另有本地网页（`serve`）备选；托盘通知与面板实现无关。WebView 面板启动后按状态页内容自动调整窗口尺寸，十个检查项不滚动即可全部看到 |
+| 依赖服务 | 无；不安装系统级服务、不建计划任务；默认不写开机自启，可选开启当前用户 Startup 快捷方式（Windows）或 `~/Library/LaunchAgents` 启动代理（macOS） |
+| 界面 | `gui --ui auto`（默认）优先 WebView 桌面面板（Windows 用 Edge WebView2，macOS 用内置 WKWebView，页面 `assets/monitor/panel.*`，经 JS 桥接调用 Python，不开端口、不发网络请求），不可用时回退 tkinter 面板；`--ui web`／`--ui tk` 强制其一。另有本地网页（`serve`）备选；托盘／菜单栏通知与面板实现无关。WebView 面板启动后按状态页内容自动调整窗口尺寸，十个检查项不滚动即可全部看到 |
 | 状态历史 | 两个面板都把状态变化写入配置旁的 `history.jsonl`（只含时间、检查项 ID 和状态，以及监测开始、心跳、退出标记），启动时删除 7 天前的记录；写不进去时只在内存中保留。WebView 面板“历史”页显示 24 小时／7 天时间线，未运行监测的时段显示为“未监测” |
 | 处理指引 | 点开检查卡片显示该项检查什么、当前结果代码对应的处理步骤（`monitor_guide.py`）、最近 24 小时时间线和最近一次变化；tkinter 面板弹出同样的说明和步骤，不含时间线 |
-| 字体 | 安装版自带思源黑体 Noto Sans SC（SIL OFL 1.1，构建时从 google/fonts 固定提交下载并校验 SHA-256，随程序附 `OFL.txt`）：WebView 面板用 `@font-face` 以“CCGuard Sans”最先加载，tkinter 面板进程内私有注册后优先用 `Noto Sans SC`，各机显示一致。Python 版不带字体文件，按已安装字体选：`Noto Sans SC` → `MiSans` → `HarmonyOS Sans SC` → `Source Han Sans SC` → `Microsoft YaHei UI` → `Microsoft YaHei`；也可把字体文件放进仓库 `fonts/`（进程内私有注册，只对 tkinter 面板生效）。没有中文字形的 Anthropic Sans 不用于正文；英文字标用 Anthropic Serif（自备时）或 Georgia，检查码用 Anthropic Mono／`Cascadia Mono`／`Consolas`。`fonts/` 与 `assets/monitor/fonts/` 都不进 git |
-| 采集方式 | 单次 PowerShell 查询，返回进程、网卡、路由、防火墙、DNS 与 IPv6 绑定 |
+| 字体 | Windows 安装版自带思源黑体 Noto Sans SC（SIL OFL 1.1，构建时从 google/fonts 固定提交下载并校验 SHA-256，随程序附 `OFL.txt`）；macOS 版直接使用系统自带的苹方（`PingFang SC`）与 `SF Mono`。Python 版不带字体文件，按已安装字体选；没有中文字形的 Anthropic Sans 不用于正文；英文字标用 Anthropic Serif（自备时）或 Georgia，检查码用 Anthropic Mono／`SF Mono`／`Cascadia Mono`／`Consolas`。`fonts/` 与 `assets/monitor/fonts/` 都不进 git |
+| 采集方式 | Windows：单次常驻 PowerShell 查询；macOS：`ps`、`ifconfig`、`netstat -rn -f inet`、`networksetup`、`scutil --dns` 与（权限允许时）`pfctl` |
 | 采集间隔 | 默认 5 秒，配置项 `alerts.interval_seconds` |
 
 ## 客户端预设与自动识别
@@ -57,11 +57,13 @@
 
 不同格式能表达的项目不同：Clash/Mihomo 能读 `ipv6`、`tun.enable`、`tun.strict-route`、`dns-hijack`；sing-box 能读 `tun`／`inbounds[type=tun]` 的 `enable`、`strict_route`、`inet4/inet6_address` 或 1.11+ 的 `address` 列表，以及 `route.rules` 的 `hijack-dns`；Xray 能读 `dns.queryStrategy`、`routing.domainStrategy` 和 `sniffing.destOverride` 里的 `dns`。读不出的项显示 `unknown`，不按通过处理。
 
-## 双击启动
+## 双击启动与安装
 
-**安装程序（推荐）：**Release 附带的 `CCGuard-Setup-<版本>.exe` 由 GitHub Actions 从源码构建（PyInstaller 打包 Python 与 pywebview，Inno Setup 生成安装程序），按当前用户安装到 `%LOCALAPPDATA%\Programs\CCGuard`，不需要 Python 和管理员。开始菜单快捷方式带 `CCGuard.Monitor` 应用标识，通知以 CCGuard 署名；开机自启指向 `CCGuard.exe gui --config <配置> --tray --start-hidden`；卸载删除程序、快捷方式和自启项，保留配置与历史。未做代码签名，SmartScreen 可能提示，需“更多信息 → 仍要运行”。
+**Windows 安装程序（推荐）：**Release 附带的 `CCGuard-Setup-<版本>.exe` 由 GitHub Actions 从源码构建（PyInstaller + Inno Setup），按当前用户安装到 `%LOCALAPPDATA%\Programs\CCGuard`，不需要 Python 和管理员。未做代码签名，SmartScreen 可能提示“更多信息 → 仍要运行”。
 
-**Python 版：**Release 包解压后，双击根目录的 `CCGuard.pyw`（无控制台）或 `CCGuard.cmd`（找不到 `pythonw`/`pyw` 时回退到 `python`/`py`）。首次运行会自动调用 `quickstart`，生成配置并打开面板；已在运行时不会开第二个窗口，会提示从托盘打开。仓库根目录同样有这两个文件。
+**macOS 安装包（Apple Silicon）：**Release 附带的 `CCGuard-<版本>-macOS-arm64.dmg` 由 GitHub Actions `macos-latest` 从源码构建（PyInstaller + ad-hoc 签名）。打开 DMG 将 `CCGuard.app` 拖入 `/Applications`（应用程序）即可。因未使用付费开发者证书签名，首次打开若 Gatekeeper 拦截，可在“系统设置 → 隐私与安全性”里点击“仍要打开”，或核对 SHA-256 后运行 `xattr -dr com.apple.quarantine /Applications/CCGuard.app`。
+
+**Python 版：**Windows 可双击 `CCGuard.pyw` / `CCGuard.cmd`，macOS 可运行 `python3 scripts/monitor.py quickstart`。首次运行会自动生成配置（Windows 写入 `%LOCALAPPDATA%\CCGuard\monitor.json`，macOS 写入 `~/Library/Application Support/CCGuard/monitor.json`）并打开面板。
 
 ## 快速开始（推荐）
 
@@ -71,7 +73,8 @@
 python scripts/monitor.py quickstart
 ```
 
-- 自动读取本机主机名，识别正在运行的已知代理核心与 TUN，写入 `%LOCALAPPDATA%\CCGuard\monitor.json`，然后打开窗口 + 托盘。已有配置不会覆盖。
+- 自动读取本机主机名，识别正在运行的已知代理核心与 TUN，写入默认配置路径，然后打开窗口 + 托盘／菜单栏。已有配置不会覆盖。
+- macOS 上由于普通用户无权直接读取 `/dev/pf`，`quickstart` 默认设置 `firewall.expect_default_block: false`、`min_allow_rules: 0`；Windows 上默认 `expect_default_block: true`、`min_allow_rules: 0`。
 - `--no-launch` 只生成配置；`--client <预设>` 指定客户端；`--runtime-config <绝对路径>` 指定运行配置；`--autostart` 同时开启开机自启。
 - 快速配置默认不校验放行规则数量（`min_allow_rules: 0`），也不校验 DNS 期望值（`expect_dns_servers: []`）；需要时在设置页或 JSON 里补。
 - 配置里没有订阅、节点、密码或令牌；`runtime_config` 留空时三项配置检查显示 `unknown`。

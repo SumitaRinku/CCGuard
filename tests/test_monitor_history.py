@@ -139,14 +139,17 @@ class Guide(unittest.TestCase):
     def test_ok_has_no_steps_and_unknown_codes_fall_back(self):
         self.assertEqual(guide.guide('proxy_core', 'ok', 'PROXY_CORE_RUNNING')['steps'], [])
         self.assertEqual(guide.guide('proxy_core', 'unknown', 'NEW_CODE')['steps'], guide.UNKNOWN_STEPS)
-        self.assertEqual(guide.guide('firewall_block', 'fail', 'NEW_CODE')['steps'],
+        self.assertEqual(guide.guide('firewall_block', 'fail', 'NEW_CODE', system='Windows')['steps'],
                          guide.STEPS['DEFAULT_OUTBOUND_ALLOW'])
+        self.assertEqual(guide.guide('firewall_block', 'fail', 'NEW_CODE', system='Darwin')['steps'],
+                         guide.MACOS_STEPS['DEFAULT_OUTBOUND_ALLOW'])
 
     def test_steps_are_actions_not_disclaimers(self):
-        for code, steps in guide.STEPS.items():
-            for step in steps:
-                self.assertNotIn('·', step, code)
-                self.assertLessEqual(len(step), 90, code)
+        for mapping in (guide.STEPS, guide.MACOS_STEPS):
+            for code, steps in mapping.items():
+                for step in steps:
+                    self.assertNotIn('·', step, code)
+                    self.assertLessEqual(len(step), 90, code)
 
 
 if __name__ == '__main__':

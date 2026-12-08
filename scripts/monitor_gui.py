@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import platform
 import shutil
+import subprocess
 import tempfile
 import threading
 import time
@@ -199,7 +200,7 @@ FONT_PREFERENCES = {
     # Only the Latin "CCGuard" wordmark uses the serif role.
     'serif': ('Anthropic Serif Web Text', 'Anthropic Serif Text', 'Georgia', 'Segoe UI Semibold'),
     # Check codes are ASCII identifiers.
-    'mono': ('Anthropic Mono Variable', 'Anthropic Mono', 'Cascadia Mono', 'Consolas'),
+    'mono': ('Anthropic Mono Variable', 'Anthropic Mono', 'Cascadia Mono', 'Consolas', 'SF Mono', 'Menlo'),
 }
 # Used when the installed families cannot be listed: present on every supported Windows.
 FONT_DEFAULTS = {'ui': 'Microsoft YaHei UI', 'serif': 'Georgia', 'mono': 'Consolas'}
@@ -299,47 +300,88 @@ def rounded_points(x1, y1, x2, y2, radius):
 
 
 _INSTANCE_MUTEX = None
+_INSTANCE_LOCK_FD = None
 
 
 INSTANCE_MUTEX_NAME = 'Local\\CCGuard.Monitor.Instance'
 
 
-def acquire_single_instance(name=INSTANCE_MUTEX_NAME):
-    """Windows named mutex: a second double-click must not create another window/tray."""
-    global _INSTANCE_MUTEX
-    if platform.system() != 'Windows':
-        return True
-    try:
-        kernel32 = ctypes.windll.kernel32
-        kernel32.CreateMutexW.restype = ctypes.c_void_p
-        kernel32.SetLastError(0)
-        handle = kernel32.CreateMutexW(None, False, name)
-        if not handle:
+def _default_lock_path():
+    uid = os.getuid() if hasattr(os, 'getuid') else 0
+    return Path(tempfile.gettempdir()) / ('ccguard-%s.lock' % uid)
+
+
+def acquire_single_instance(name=INSTANCE_MUTEX_NAME, lock_path=None):
+    """Windows named mutex or macOS flock: a second launch must not create another window/tray."""
+    global _INSTANCE_MUTEX, _INSTANCE_LOCK_FD
+    sys_name = platform.system()
+    if sys_name == 'Windows':
+        try:
+            kernel32 = ctypes.windll.kernel32
+            kernel32.CreateMutexW.restype = ctypes.c_void_p
+            kernel32.SetLastError(0)
+            handle = kernel32.CreateMutexW(None, False, name)
+            if not handle:
+                return True
+            if kernel32.GetLastError() == 183:
+                kernel32.CloseHandle(ctypes.c_void_p(handle))
+                return False
+            _INSTANCE_MUTEX = handle
             return True
-        if kernel32.GetLastError() == 183:
-            kernel32.CloseHandle(ctypes.c_void_p(handle))
+        except Exception:
+            return True
+    if sys_name == 'Darwin':
+        if _INSTANCE_LOCK_FD is not None:
             return False
-        _INSTANCE_MUTEX = handle
-        return True
-    except Exception:
-        return True
+        try:
+            import fcntl
+            target = Path(lock_path) if lock_path else _default_lock_path()
+            target.parent.mkdir(parents=True, exist_ok=True)
+            fd = os.open(str(target), os.O_CREAT | os.O_RDWR, 0o600)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                os.close(fd)
+                return False
+            _INSTANCE_LOCK_FD = fd
+            return True
+        except Exception:
+            return True
+    return True
 
 
 def release_single_instance():
-    """Give the mutex back, e.g. before the WebView panel falls back to this one in-process."""
-    global _INSTANCE_MUTEX
+    """Give the mutex/lock back, e.g. before the WebView panel falls back to this one in-process."""
+    global _INSTANCE_MUTEX, _INSTANCE_LOCK_FD
     handle, _INSTANCE_MUTEX = _INSTANCE_MUTEX, None
     if handle and platform.system() == 'Windows':
         try:
             ctypes.windll.kernel32.CloseHandle(ctypes.c_void_p(handle))
         except Exception:
             pass
+    fd, _INSTANCE_LOCK_FD = _INSTANCE_LOCK_FD, None
+    if fd is not None:
+        try:
+            os.close(fd)
+        except OSError:
+            pass
 
 
 def already_running():
+    msg = ('CCGuard 已在运行。请从顶部菜单栏图标打开面板。'
+           if platform.system() == 'Darwin'
+           else 'CCGuard 已在运行。请双击托盘图标或从托盘菜单打开面板。')
+    if platform.system() == 'Darwin':
+        try:
+            subprocess.run(['osascript', '-e', 'display dialog "%s" with title "%s" buttons {"好"} default button 1'
+                            % (msg, engine.APP_NAME)], stdin=subprocess.DEVNULL,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
+            return
+        except Exception:
+            pass
     try:
         from tkinter import messagebox
-        messagebox.showinfo(engine.APP_NAME, 'CCGuard 已在运行。请双击托盘图标或从托盘菜单打开面板。')
+        messagebox.showinfo(engine.APP_NAME, msg)
     except Exception:
         pass
 
@@ -369,7 +411,7 @@ def run(cfg, config_path, tray=False, start_hidden=False):
     # The first collection runs in the loop thread so the window appears without waiting for PowerShell.
     threading.Thread(target=store.loop, daemon=True).start()
     box = {'child': engine.spawn_tray(state_path, '', cfg, show_file=show_path, quit_file=quit_path)
-           if tray and platform.system() == 'Windows' else None}
+           if tray and platform.system() in ('Windows', 'Darwin') else None}
 
     root = tk.Tk()
     root.title(engine.APP_NAME)
@@ -878,6 +920,8 @@ def run(cfg, config_path, tray=False, start_hidden=False):
         try:
             if hasattr(os, 'startfile'):
                 os.startfile(config_path)
+            elif platform.system() == 'Darwin':
+                subprocess.Popen(['open', str(config_path)])
             else:
                 raise OSError
         except OSError:

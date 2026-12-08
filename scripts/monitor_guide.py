@@ -1,4 +1,5 @@
 """What each check looks at and how to fix it, keyed by check id and result code."""
+import platform
 
 DETECT = '运行 `monitor.py detect`，核对实际的进程名和网卡名'
 CONFIG = '确认配置里的 `proxy.runtime_config` 指向客户端实际加载的配置文件，`proxy.config_format` 与它的格式一致'
@@ -81,13 +82,44 @@ PRIMARY = {
 }
 UNKNOWN_STEPS = ['读不到这一项。等下一次采集；持续出现时，' + DETECT + '。']
 
+MACOS_STEPS = {
+    'FIREWALL_PROFILE_DISABLED': [
+        '在状态页点“恢复出站阻止”，或通过管理员执行 `sudo pfctl -e` 启用 PF。',
+    ],
+    'DEFAULT_OUTBOUND_ALLOW': [
+        '先配置 `/etc/pf.anchors/ccguard` 放行代理核心与 TUN 网卡，再点“恢复出站阻止”。',
+    ],
+    'GUARDIAN_RULES_MISSING': [
+        '检查 `/etc/pf.anchors/ccguard` 里以 `guardian-` 标记的 `pass out` 放行规则数量。',
+    ],
+    'DNS_SERVERS_DIFFER': [
+        '在“系统设置 → 网络 → 当前网络 → DNS”核对 DNS，或更新配置里的 `network.expect_dns_servers`。',
+    ],
+    'OS_IPV6_ENABLED': [
+        '在“系统设置 → 网络 → TCP/IP → 配置 IPv6”设为“仅链路本地”或“关闭”。',
+    ],
+    'FIREWALL_QUERY_UNAVAILABLE': [
+        'macOS 普通用户无权直接读取 `/dev/pf`，若不启用 PF 出站阻止可保持默认不校验。',
+    ],
+    'RULE_QUERY_UNAVAILABLE': [
+        'macOS 普通用户无权直接读取 `/dev/pf`，如未配置 PF anchor 可将 `min_allow_rules` 设为 0。',
+    ],
+}
 
-def guide(check_id, state, code):
+
+def guide(check_id, state, code, system=None):
     """{'checks': what is checked, 'steps': what to do now} for the card detail view."""
+    sys_name = system or platform.system()
     if state == 'ok':
         steps = []
     else:
-        steps = STEPS.get(code)
+        steps = MACOS_STEPS.get(code) if sys_name == 'Darwin' else None
         if steps is None:
-            steps = UNKNOWN_STEPS if state == 'unknown' else STEPS.get(PRIMARY.get(check_id), [])
+            steps = STEPS.get(code)
+        if steps is None:
+            if state == 'unknown':
+                steps = UNKNOWN_STEPS
+            else:
+                primary = PRIMARY.get(check_id)
+                steps = (MACOS_STEPS.get(primary) if sys_name == 'Darwin' else None) or STEPS.get(primary, [])
     return {'checks': CHECKS.get(check_id, ''), 'steps': list(steps)}

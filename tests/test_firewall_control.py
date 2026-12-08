@@ -178,5 +178,78 @@ class BlockReadiness(unittest.TestCase):
         self.assertEqual(ok['tun_name'], 'FlClash')
 
 
+class MacOSPfControl(unittest.TestCase):
+    @staticmethod
+    def _find_tun(profile, adapters):
+        return [a for a in adapters if a.get('is_tun')]
+
+    def test_macos_command_and_set_default_outbound(self):
+        allow_argv = fw.macos_command('Allow')
+        self.assertEqual(allow_argv[0], 'osascript')
+        self.assertIn('/sbin/pfctl -a ccguard -F rules', allow_argv[-1])
+        block_argv = fw.macos_command('Block')
+        self.assertIn('/sbin/pfctl -a ccguard -f /etc/pf.anchors/ccguard', block_argv[-1])
+
+        self.assertEqual(
+            fw.set_default_outbound('Allow', run=lambda a, **k: subprocess.CompletedProcess(a, 0), system='Darwin'),
+            {'ok': True, 'action': 'Allow'},
+        )
+        with self.assertRaises(fw.FirewallCancelledError):
+            fw.set_default_outbound(
+                'Block',
+                run=lambda a, **k: subprocess.CompletedProcess(a, 1, '', 'execution error: User canceled. (-128)'),
+                system='Darwin',
+            )
+
+    def test_evaluate_macos_block_readiness_ready_and_missing(self):
+        pf_conf = 'anchor "ccguard"\nload anchor "ccguard" from "/etc/pf.anchors/ccguard"\n'
+        anchor = (
+            'pass out quick on lo0 all label "guardian-lo0"\n'
+            'pass out quick on utun6 all label "guardian-tun"\n'
+            'pass out quick proto { tcp, udp } user alice label "guardian-core"\n'
+            'block drop out all\n'
+        )
+        ready = fw.evaluate_macos_block_readiness(anchor, pf_conf, ['FlClashCore'], tun_name='utun6', running_cores=['FlClashCore'])
+        self.assertTrue(ready['ready'])
+        self.assertEqual(ready['platform'], 'macos')
+        self.assertEqual(ready['issues'], [])
+
+        missing = fw.evaluate_macos_block_readiness('', '', ['FlClashCore'], tun_name='utun6', running_cores=['FlClashCore'])
+        self.assertFalse(missing['ready'])
+        codes = [i['code'] for i in missing['issues']]
+        self.assertIn('PF_ANCHOR_NOT_MOUNTED', codes)
+        self.assertIn('CORE_OUTBOUND_RULE_MISSING', codes)
+        self.assertIn('TUN_OUTBOUND_RULE_MISSING', codes)
+        self.assertEqual(len(missing['commands']), 2)
+
+    def test_inspect_block_readiness_on_darwin(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            d = Path(folder)
+            pf_conf = d / 'pf.conf'
+            anchor = d / 'ccguard'
+            pf_conf.write_text('anchor "ccguard"\nload anchor "ccguard" from "%s"\n' % anchor, encoding='utf-8')
+            anchor.write_text('pass out quick on utun6 all\npass out quick proto tcp user u\nblock out all\n', encoding='utf-8')
+
+            class FakeMacProbes:
+                def collect(self):
+                    return {
+                        'processes': ['FlClashCore'],
+                        'adapters': [{'Name': 'utun6', 'Status': 'Up', 'is_tun': True}],
+                    }
+
+            res = fw.inspect_block_readiness(
+                {'process_names': ['FlClashCore'], 'tun_adapter': 'auto'},
+                self._find_tun,
+                system='Darwin',
+                pf_conf_path=pf_conf,
+                anchor_path=anchor,
+                probes=FakeMacProbes(),
+            )
+            self.assertTrue(res['ok'])
+            self.assertTrue(res['ready'])
+            self.assertEqual(res['tun_name'], 'utun6')
+
+
 if __name__ == '__main__':
     unittest.main()

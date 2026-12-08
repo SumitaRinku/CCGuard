@@ -1,5 +1,5 @@
 name: Tests
-# CCGuard is Windows-only; Linux runs the platform-independent logic, Windows runs everything.
+# Linux runs the platform-independent logic; Windows and macOS run their native checks too.
 on:
   push:
   pull_request:
@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest]
         python: ['3.12']
         include:
           - os: ubuntu-latest

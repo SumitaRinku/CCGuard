@@ -178,6 +178,7 @@ function firewallActionView(rows) {
 }
 
 function firewallBlockPrompt(readiness) {
+  const isMac = Boolean(readiness && readiness.platform === 'macos');
   const bypassTip = '提示：检测到不限网卡的 Claude 出站放行规则，建议在 Windows 防火墙出站规则中禁用，避免断开代理后 Claude 直连。';
   if (!readiness || !readiness.ok) {
     return {
@@ -191,8 +192,10 @@ function firewallBlockPrompt(readiness) {
   }
   if (readiness.ready) {
     return {
-      title: '恢复防火墙默认出站阻止？',
-      text: '已确认代理核心、TUN 网卡及配套出站放行规则就绪。将弹出管理员授权把默认出站改回阻止。',
+      title: isMac ? '启用 macOS PF 出站阻止？' : '恢复防火墙默认出站阻止？',
+      text: isMac
+        ? '已确认代理核心、TUN 网卡与 ccguard PF 锚点规则就绪。将弹出管理员授权启用 PF 出站阻止。'
+        : '已确认代理核心、TUN 网卡及配套出站放行规则就绪。将弹出管理员授权把默认出站改回阻止。',
       okText: '恢复阻止',
       items: readiness.claude_bypass_rule ? [bypassTip] : [],
       commands: '',
@@ -205,7 +208,9 @@ function firewallBlockPrompt(readiness) {
   return {
     title: missingRules ? '缺少放行规则，恢复阻止后将断网' : '代理或 TUN 未就绪，恢复阻止后将断网',
     text: missingRules
-      ? 'Windows 防火墙默认阻止出站采用白名单机制，当前缺少以下条件，直接恢复阻止即使开着代理也会断网：'
+      ? (isMac
+        ? 'macOS PF 锚点 ccguard 采用白名单放行机制，当前缺少以下条件，直接开启阻止即使开着代理也会断网：'
+        : 'Windows 防火墙默认阻止出站采用白名单机制，当前缺少以下条件，直接恢复阻止即使开着代理也会断网：')
       : '当前缺少以下条件，直接恢复默认出站阻止将导致本机断网：',
     okText: '仍要恢复阻止',
     items,
@@ -249,8 +254,17 @@ function bind() {
   let openKey = '';
   let fitted = false;
   let warnExpanded = false;
+  let hostPlatform = '';
 
-  Promise.resolve(api().about()).then(about => { $('brand-version').textContent = 'v' + about.version; }, () => {});
+  Promise.resolve(api().about()).then(about => {
+    $('brand-version').textContent = 'v' + about.version;
+    hostPlatform = about.platform || '';
+    if (hostPlatform === 'macos') {
+      $('startup-settings').textContent = '打开系统登录项设置';
+      const cmdHead = document.querySelector('#confirm-cmd-box .confirm-cmd-head span');
+      if (cmdHead) cmdHead.textContent = '管理员终端 PF 放行命令';
+    }
+  }, () => {});
 
   function toast(text) {
     const node = $('toast');
@@ -610,7 +624,10 @@ function bind() {
   }
 
   async function closeClaude() {
-    const ok = await confirmAction('关闭 Claude？', '会结束 Claude 的所有窗口和后台进程，并停止它的后台服务，正在运行的 Claude Code 任务也会中断。', '关闭 Claude');
+    const body = hostPlatform === 'macos'
+      ? '会结束 Claude 的所有窗口和后台进程，正在运行的 Claude Code 任务也会中断。'
+      : '会结束 Claude 的所有窗口和后台进程，并停止它的后台服务，正在运行的 Claude Code 任务也会中断。';
+    const ok = await confirmAction('关闭 Claude？', body, '关闭 Claude');
     if (!ok) return;
     const result = await act(api().close_claude());
     renderClaudeStatus(result.status);
@@ -792,8 +809,11 @@ function bind() {
     const choices = await api().close_choices();
     const canHide = choices.includes('hide');
     const dialog = $('close-dialog');
-    $('close-question').textContent = canHide ? '隐藏到托盘继续监测，还是退出？' : '退出后监测会停止。';
-    dialog.querySelector('[value=hide]').hidden = !canHide;
+    const trayWord = hostPlatform === 'macos' ? '菜单栏' : '托盘';
+    $('close-question').textContent = canHide ? ('隐藏到' + trayWord + '继续监测，还是退出？') : '退出后监测会停止。';
+    const hideBtn = dialog.querySelector('[value=hide]');
+    hideBtn.textContent = '隐藏到' + trayWord;
+    hideBtn.hidden = !canHide;
     dialog.querySelector('[value=exit]').className = canHide ? 'btn' : 'btn primary';
     if (!dialog.open) dialog.showModal();
   }
@@ -913,9 +933,12 @@ function bind() {
     };
   }
   document.addEventListener('keydown', event => {
-    if (event.key === 'F5') { event.preventDefault(); act(api().refresh()); }
+    if (event.key === 'F5' || ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'r')) {
+      event.preventDefault();
+      act(api().refresh());
+    }
     if (event.key === 'Escape' && openCheck) closeDrawer();
-    if (event.ctrlKey && ['1', '2', '3', '4', '5', '6', '7'].includes(event.key)) {
+    if ((event.metaKey || event.ctrlKey) && ['1', '2', '3', '4', '5', '6', '7'].includes(event.key)) {
       event.preventDefault();
       select(PAGES[Number(event.key) - 1]);
     }

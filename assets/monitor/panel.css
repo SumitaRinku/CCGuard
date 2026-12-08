@@ -27,10 +27,10 @@
   --fail: #a32a24;    --fail-tint: #f8e4e2; --fail-bar: #c9433b;
   --unknown: #5d6470; --unknown-tint: #eceef1; --unknown-bar: #9aa1ab;
   /* Body text: CJK-first so Chinese and Latin share one face and one baseline. */
-  --font-ui: "CCGuard Sans", "MiSans", "HarmonyOS Sans SC", "Noto Sans SC", "Source Han Sans SC",
-             "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+  --font-ui: "CCGuard Sans", "PingFang SC", "MiSans", "HarmonyOS Sans SC", "Noto Sans SC", "Source Han Sans SC",
+             "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
   --font-brand: "Anthropic Serif Web Text", "Anthropic Serif Text", Georgia, serif;
-  --font-mono: "Anthropic Mono Variable", "Anthropic Mono", "Cascadia Mono", Consolas, monospace;
+  --font-mono: "Anthropic Mono Variable", "Anthropic Mono", "SF Mono", Menlo, "Cascadia Mono", Consolas, monospace;
   --side-width: 188px;
   --gap: 12px;
 }

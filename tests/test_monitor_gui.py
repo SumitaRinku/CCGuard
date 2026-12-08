@@ -358,6 +358,17 @@ class UiWiring(unittest.TestCase):
         if handle:
             ctypes.windll.kernel32.CloseHandle(ctypes.c_void_p(handle))
 
+    @unittest.skipUnless(engine.platform.system() == 'Darwin', 'macOS flock single instance')
+    def test_macos_second_instance_is_refused(self):
+        with tempfile.TemporaryDirectory() as folder:
+            lock_file = Path(folder) / 'test.lock'
+            gui.release_single_instance()
+            self.assertTrue(gui.acquire_single_instance(lock_path=lock_file))
+            self.assertFalse(gui.acquire_single_instance(lock_path=lock_file))
+            gui.release_single_instance()
+            self.assertTrue(gui.acquire_single_instance(lock_path=lock_file))
+            gui.release_single_instance()
+
 
 class Assets(unittest.TestCase):
     def test_state_icons_exist_with_multiple_frames(self):

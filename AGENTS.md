@@ -4,19 +4,19 @@
 
 ## 项目
 
-CCGuard 是 Windows 本机只读监测面板：检查代理核心、TUN、默认路由、防火墙、DNS 与 IPv6，失效时用托盘和系统通知提醒。只支持 Windows 10/11。功能与边界以 [docs/monitor.md](docs/monitor.md) 为准，设计取舍记在 [docs/decisions.md](docs/decisions.md)，变更记在 [CHANGELOG.md](CHANGELOG.md)。
+CCGuard 是 Windows / macOS（Apple Silicon）本机只读监测面板：检查代理核心、TUN、默认路由、防火墙、DNS 与 IPv6，失效时用托盘 / 菜单栏和系统通知提醒。支持 Windows 10/11 与 macOS 13+（Apple Silicon）。功能与边界以 [docs/monitor.md](docs/monitor.md) 为准，设计取舍记在 [docs/decisions.md](docs/decisions.md)，变更记在 [CHANGELOG.md](CHANGELOG.md)。
 
 ## Git 与交付
 
 - 相关测试通过后直接提交并推送 main，不创建 PR，不必逐批询问（用户常设授权）。使用普通、非强制提交；不强推，不改写共享历史；推送前核实远端 HEAD，有并发更新先整合。
-- 推送后核实远端提交，并跟踪 CI 到最终结果。CI 跑 Linux 与 Windows（Python 3.12），另跑 Linux Python 3.10；涉及程序、打包或安装程序时，`Windows installer` 工作流还要构建并做静默安装、自检、卸载验证。没运行的不算通过。
+- 推送后核实远端提交，并跟踪 CI 到最终结果。CI 跑 Linux、Windows 与 macOS（Python 3.12），另跑 Linux Python 3.10；涉及程序、打包或安装程序时，`Windows installer` 与 `macOS installer` 工作流还要分别构建并做静默安装 / DMG 挂载、自检、卸载验证。没运行的不算通过。
 - 发布 GitHub Release（稳定版本）必须先得到用户确认。
 - 提交说明写清改了什么、为什么、测试命令与结果；结尾附协作者署名。
 
 ## 实现与验证
 
 - 每次改动补齐单元测试；修缺陷必须加能复现旧问题的回归测试。不靠删测试、放松断言、吞掉异常来让测试变绿。
-- 推送前跑：`python -m unittest discover -s tests`、`node tests/monitor-panel.cjs`、`node tests/monitor-interaction.cjs`、`python -m compileall -q scripts packaging tools`。改到打包时用 `python tools/build_windows.py` 本地构建并看自检结果。
+- 推送前跑：`python -m unittest discover -s tests`、`node tests/monitor-panel.cjs`、`node tests/monitor-interaction.cjs`、`python -m compileall -q scripts packaging tools`。改到打包时在对应平台用 `python tools/build_windows.py` 或 `python tools/build_macos.py` 本地构建并看自检结果。
 - 改界面时实际打开面板截图核对；写清在什么环境验证过，没验证的标 not_run，不把局部结果说成全部完成。
 - 改动保持小范围、可审查、可回退；不覆盖与任务无关的文件。
 

@@ -8,6 +8,7 @@
 
 <p>
   <img alt="Windows 10/11" src="https://img.shields.io/badge/Windows-10%2F11-0078D4?style=flat-square">
+  <img alt="macOS Apple Silicon" src="https://img.shields.io/badge/macOS-Apple%20Silicon-111111?style=flat-square">
   <img alt="GPL-3.0-only" src="https://img.shields.io/badge/License-GPL--3.0--only-2E7D32?style=flat-square">
   <a href="https://github.com/SumitaRinku/CCGuard/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/SumitaRinku/CCGuard?style=flat-square"></a>
 </p>
@@ -22,7 +23,7 @@
 
 Claude applies risk control based on where traffic comes from. An exit IP that changes mid-session, a real IP or DNS lookup leaking around the proxy, or web traffic going out over IPv6 past the proxy all make an account look like it is in several places at once, and are common triggers.
 
-CCGuard watches the settings on a Windows machine that keep all traffic on one proxy exit: the proxy core, TUN, default route, default-block firewall, DNS and IPv6. When any of them breaks, the tray icon changes colour and a notification appears; open the card to see why and how to fix it. The exit score tells you whether the exit IP itself is clean.
+CCGuard watches the settings on Windows and macOS that keep all traffic on one proxy exit: the proxy core, TUN, default route, default-block firewall, DNS and IPv6. When any of them breaks, the tray / menu bar icon changes colour and a notification appears; open the card to see why and how to fix it. The exit score tells you whether the exit IP itself is clean.
 
 CCGuard never contacts Claude and does not change system settings: the 10 checks only read the local machine, so it can stay running.
 
@@ -73,26 +74,28 @@ The exit score covers the last piece: a datacenter IP, an IP flagged as VPN / pr
 
 ### 1. Requirements
 
-- Windows 10 / 11
-- The proxy client is running, with TUN and the firewall set up the way you deployed them
+- Windows 10 / 11, or macOS 13+ (Apple Silicon `arm64`)
+- The proxy client is running, with TUN (and optional firewall rules) set up the way you deployed them
 
 ### 2. Install
 
-**Installer (recommended)**: download [`CCGuard-Setup-0.9.1.exe`](https://github.com/SumitaRinku/CCGuard/releases/download/v0.9.1/CCGuard-Setup-0.9.1.exe) and run it. It needs neither Python nor administrator rights: it installs for the current user into `%LOCALAPPDATA%\Programs\CCGuard` with Start menu and desktop shortcuts, and can be removed from Settings > Apps. Uninstalling removes the program, its shortcuts and the autostart entry, and keeps your `monitor.json` and `history.jsonl`.
+**Windows Installer (recommended)**: download [`CCGuard-Setup-0.9.1.exe`](https://github.com/SumitaRinku/CCGuard/releases/download/v0.9.1/CCGuard-Setup-0.9.1.exe) and run it. It needs neither Python nor administrator rights: it installs for the current user into `%LOCALAPPDATA%\Programs\CCGuard` with Start menu and desktop shortcuts, and can be removed from Settings > Apps. Uninstalling removes the program, its shortcuts and the autostart entry, and keeps your `monitor.json` and `history.jsonl`.
 
-The installer is built from source on GitHub Actions and attached to the release only after a silent install, self-test and uninstall pass; `SHA256SUMS-installer-0.9.1.txt` holds its hash. It is not code-signed, so SmartScreen may show "Windows protected your PC" on first run: choose "More info > Run anyway".
+**macOS DMG (Apple Silicon)**: download `CCGuard-<version>-macOS-arm64.dmg` from [Releases](https://github.com/SumitaRinku/CCGuard/releases), open it, and drag `CCGuard.app` into `/Applications`. Because it uses ad-hoc signing without a paid Apple Developer certificate, on first launch allow it in System Settings > Privacy & Security ("Open Anyway"), or after verifying `SHA256SUMS-macos-arm64-*.txt`, run `xattr -dr com.apple.quarantine /Applications/CCGuard.app`.
 
-**From source**: needs Python 3.10+ (the official installer normally includes tkinter). Download "Source code (zip)" from the release page or clone the repository:
+Both Windows and macOS installers are built from source on GitHub Actions and attached to releases after passing self-tests, alongside `SHA256SUMS-*.txt`. On Windows, SmartScreen may show "Windows protected your PC" on first run: choose "More info > Run anyway".
+
+**From source**: needs Python 3.10+ (official installers normally include tkinter). Download "Source code (zip)" from the release page or clone the repository:
 
 ```powershell
 git clone https://github.com/SumitaRinku/CCGuard.git
 ```
 
-Then double-click `CCGuard.pyw` (no console) or `CCGuard.cmd` (falls back to `python` / `py` when `pythonw` / `pyw` are missing, briefly showing a console). For the WebView UI run `python -m pip install -r requirements-desktop.txt` first to install pywebview (Windows 10/11 ship Edge WebView2); without it CCGuard uses the tkinter panel.
+On Windows double-click `CCGuard.pyw` or `CCGuard.cmd`; on macOS run `python3 scripts/monitor.py quickstart`. For the WebView UI run `python3 -m pip install -r requirements-desktop.txt` first to install pywebview (Windows 10/11 ship Edge WebView2; macOS ships WKWebView); without it CCGuard uses the tkinter panel.
 
 ### 3. First start
 
-Open it from the Start menu, the desktop or `CCGuard.pyw`. The first run detects the host name, proxy client and TUN adapter, writes `%LOCALAPPDATA%\CCGuard\monitor.json` and opens the panel, with no command line. Opening it again does not start a second window; it points you to the tray instead.
+Open it from the Start menu, Applications, or `quickstart`. The first run detects the host name, proxy client and TUN adapter, writes `monitor.json` (`%LOCALAPPDATA%\CCGuard\monitor.json` on Windows, `~/Library/Application Support/CCGuard/monitor.json` on macOS) and opens the panel, with no command line. Opening it again does not start a second window; it points you to the tray / menu bar instead.
 
 ### 4. Command-line start (equivalent)
 

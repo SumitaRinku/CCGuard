@@ -18,6 +18,9 @@ import subprocess
 ACTIONS = ('Allow', 'Block')
 PROFILE_BITS = (1, 2, 4)
 PROFILE_NAMES = {1: '域', 2: '专用', 4: '公用'}
+PF_ANCHOR = 'ccguard'
+PF_ANCHOR_FILE = Path('/etc/pf.anchors/ccguard')
+PF_CONF_FILE = Path('/etc/pf.conf')
 
 
 class FirewallError(Exception):
@@ -26,6 +29,18 @@ class FirewallError(Exception):
 
 class FirewallCancelledError(FirewallError):
     pass
+
+
+def macos_command(action):
+    """Elevated osascript command toggling the isolated `ccguard` PF anchor."""
+    if action not in ACTIONS:
+        raise FirewallError('不支持的防火墙动作。')
+    if action == 'Allow':
+        shell = '/sbin/pfctl -a %s -F rules' % PF_ANCHOR
+    else:
+        shell = '/sbin/pfctl -a %s -f %s && (/sbin/pfctl -e 2>/dev/null || true)' % (PF_ANCHOR, PF_ANCHOR_FILE)
+    script = 'do shell script "%s" with administrator privileges' % shell.replace('\\', '\\\\').replace('"', '\\"')
+    return ['osascript', '-e', script]
 
 
 def command(action):
@@ -55,9 +70,23 @@ def command(action):
 
 
 def set_default_outbound(action, run=subprocess.run, system=None):
-    """Switch all three Windows Firewall profiles' default outbound action to Allow or Block."""
-    if (system or platform.system()) != 'Windows':
-        raise FirewallError('只支持在 Windows 上修改防火墙。')
+    """Switch Windows Firewall default outbound action or macOS PF `ccguard` anchor."""
+    sys_name = system or platform.system()
+    if sys_name == 'Darwin':
+        argv = macos_command(action)
+        try:
+            proc = run(argv, stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                       encoding='utf-8', errors='replace', timeout=120)
+        except (OSError, subprocess.TimeoutExpired):
+            raise FirewallError('无法启动管理员授权以修改 macOS PF 防火墙。') from None
+        if proc.returncode == 0:
+            return {'ok': True, 'action': action}
+        err = (proc.stderr or '').lower()
+        if '-128' in err or 'user canceled' in err or 'cancel' in err or '取消' in err:
+            raise FirewallCancelledError('已取消管理员授权，防火墙未修改')
+        raise FirewallError('修改 macOS PF 出站策略失败（退出码 %s）' % proc.returncode)
+    if sys_name != 'Windows':
+        raise FirewallError('只支持在 Windows 和 macOS 上修改防火墙。')
     argv = command(action)
     try:
         proc = run(argv, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=120,
@@ -254,11 +283,127 @@ def evaluate_block_readiness(probe, core_names, tun_name='', tun_up=True, proxy_
     }
 
 
-def inspect_block_readiness(profile, find_tun, known_cores=(), run=subprocess.run, system=None):
+def evaluate_macos_block_readiness(anchor_text, pf_conf_text, core_names=(), tun_name='',
+                                   tun_up=True, proxy_core_running=True, running_cores=()):
+    """Check whether macOS PF anchor `ccguard` is configured safely before enabling outbound block."""
+    anchor_text = str(anchor_text or '')
+    pf_conf_text = str(pf_conf_text or '')
+    anchor_mounted = bool(re.search(r'(?m)^\s*(?:anchor|load\s+anchor)\s+"?%s"?' % PF_ANCHOR, pf_conf_text))
+    has_block_out = bool(re.search(r'(?m)^\s*block\b.*\bout\b', anchor_text))
+    tun_re = re.escape(tun_name) if tun_name else r'utun\w*'
+    tun_rule_ok = bool(re.search(r'(?m)^\s*pass\b.*\bout\b.*\bon\s+%s\b' % tun_re, anchor_text))
+    core_rule_ok = bool(
+        anchor_mounted and has_block_out
+        and re.search(r'(?m)^\s*pass\b.*\bout\b.*\b(?:user\s+\S+|on\s+en\w*)\b', anchor_text)
+    )
+
+    core_choices = [str(n).strip() for n in (running_cores or ()) if str(n).strip()] or [
+        str(n).strip() for n in (core_names or ()) if str(n).strip()
+    ]
+    preferred_core = core_choices[0] if core_choices else '代理核心'
+    tun_label = tun_name or 'utun*'
+
+    issues = []
+    if not proxy_core_running:
+        issues.append({'code': 'PROXY_CORE_NOT_RUNNING', 'text': '代理核心当前未运行，恢复阻止后无法联网'})
+    if not tun_up:
+        issues.append({'code': 'TUN_NOT_UP', 'text': 'TUN 虚拟网卡未启用，恢复阻止后普通软件无法联网'})
+    if not anchor_mounted:
+        issues.append({'code': 'PF_ANCHOR_NOT_MOUNTED',
+                       'text': '/etc/pf.conf 未挂载 anchor "ccguard"，恢复阻止不会生效'})
+    if not core_rule_ok:
+        issues.append({'code': 'CORE_OUTBOUND_RULE_MISSING',
+                       'text': '未在 /etc/pf.anchors/ccguard 中检测到代理核心出站放行规则与 block out 默认阻断'})
+    if not tun_rule_ok:
+        issues.append({'code': 'TUN_OUTBOUND_RULE_MISSING',
+                       'text': '未在 /etc/pf.anchors/ccguard 中检测到 TUN 网卡（%s）的 pass out 放行规则' % tun_label})
+
+    commands = []
+    if not anchor_mounted or not core_rule_ok or not tun_rule_ok:
+        iface = tun_name or 'utun6'
+        commands.append(
+            "sudo tee /etc/pf.anchors/ccguard >/dev/null <<'EOF'\n"
+            "pass out quick on lo0 all label \"guardian-lo0\"\n"
+            "pass out quick on %s all label \"guardian-tun\"\n"
+            "pass out quick proto { tcp, udp } user $USER label \"guardian-core\"\n"
+            "block drop out all\n"
+            "EOF" % iface
+        )
+    if not anchor_mounted:
+        commands.append(
+            "echo -e '\\nanchor \"ccguard\"\\nload anchor \"ccguard\" from \"/etc/pf.anchors/ccguard\"' | sudo tee -a /etc/pf.conf"
+        )
+
+    ready = bool(proxy_core_running and tun_up and anchor_mounted and core_rule_ok and tun_rule_ok)
+    return {
+        'ok': True,
+        'platform': 'macos',
+        'ready': ready,
+        'proxy_core_running': bool(proxy_core_running),
+        'tun_up': bool(tun_up),
+        'tun_name': tun_name,
+        'core_name': preferred_core,
+        'core_rule_ok': core_rule_ok,
+        'tun_rule_ok': tun_rule_ok,
+        'claude_bypass_rule': False,
+        'issues': issues,
+        'commands': commands,
+    }
+
+
+def _inspect_macos_block_readiness(profile, find_tun, known_cores=(),
+                                   pf_conf_path=PF_CONF_FILE, anchor_path=PF_ANCHOR_FILE, probes=None):
+    if probes is None:
+        import macos_probes
+        probes = macos_probes.MacProbes(try_sudo_n=False)
+    raw = probes.collect()
+    if not isinstance(raw, dict):
+        return {'ok': False, 'platform': 'macos', 'ready': False, 'issues': [], 'commands': [],
+                'error': '读取本机网络状态失败，请稍后重试。'}
+    processes = [str(p) for p in _as_list(raw.get('processes')) if str(p).strip()]
+    running = {p.casefold() for p in processes}
+    wanted_ordered = list((profile or {}).get('process_names') or known_cores or ())
+    running_cores = [n for n in wanted_ordered if str(n).casefold() in running]
+    proxy_core_running = bool(running_cores)
+
+    adapters = [a for a in _as_list(raw.get('adapters')) if isinstance(a, dict)]
+    tuns = find_tun(profile or {}, adapters)
+    up_tuns = [a for a in tuns if str(a.get('Status') or a.get('status') or '').lower() == 'up']
+    tun = up_tuns[0] if up_tuns else (tuns[0] if tuns else None)
+    configured_tun = str((profile or {}).get('tun_adapter') or '').strip()
+    if tun is not None:
+        tun_name = str(tun.get('Name') or tun.get('name') or '').strip()
+    elif configured_tun and configured_tun.lower() != 'auto':
+        tun_name = configured_tun
+    else:
+        tun_name = ''
+    tun_up = bool(up_tuns)
+
+    try:
+        pf_conf_text = Path(pf_conf_path).read_text(encoding='utf-8', errors='replace')
+    except OSError:
+        pf_conf_text = ''
+    try:
+        anchor_text = Path(anchor_path).read_text(encoding='utf-8', errors='replace')
+    except OSError:
+        anchor_text = ''
+
+    return evaluate_macos_block_readiness(
+        anchor_text, pf_conf_text, core_names=wanted_ordered, tun_name=tun_name,
+        tun_up=tun_up, proxy_core_running=proxy_core_running, running_cores=running_cores)
+
+
+def inspect_block_readiness(profile, find_tun, known_cores=(), run=subprocess.run, system=None,
+                            pf_conf_path=PF_CONF_FILE, anchor_path=PF_ANCHOR_FILE, probes=None):
     """Run readiness probe and evaluate whether switching default outbound to Block is safe."""
-    if (system or platform.system()) != 'Windows':
+    sys_name = system or platform.system()
+    if sys_name == 'Darwin':
+        return _inspect_macos_block_readiness(
+            profile, find_tun, known_cores=known_cores,
+            pf_conf_path=pf_conf_path, anchor_path=anchor_path, probes=probes)
+    if sys_name != 'Windows':
         return {'ok': False, 'ready': False, 'issues': [], 'commands': [],
-                'error': '只支持在 Windows 上检测防火墙放行规则。'}
+                'error': '只支持在 Windows 和 macOS 上检测防火墙放行规则。'}
     argv = readiness_probe_command()
     try:
         proc = run(argv, stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding='utf-8',

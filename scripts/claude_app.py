@@ -11,13 +11,19 @@ import ctypes
 import os
 from pathlib import Path
 import platform
+import plistlib
 import re
+import signal
 import subprocess
+import time
 
-# Path markers of the desktop app: the MSIX install and the older per-user (Squirrel) install.
+# Path markers of the desktop app: the MSIX install, classic Squirrel install, and macOS .app bundle.
 DESKTOP_MARKERS = ('\\windowsapps\\claude_', '\\anthropicclaude\\')
+MAC_DESKTOP_MARKERS = ('/claude.app/contents/',)
 # Claude Code started by the desktop app lives under %LOCALAPPDATA%\Claude-Data\...\claude-code\.
 CODE_MARKER = '\\claude-code\\'
+MAC_CODE_MARKER = '/claude-code/'
+MAC_BUNDLE_ID = 'com.anthropic.claudefordesktop'
 PACKAGE_KEY = r'Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\SystemAppData'
 RUN_KEY = r'Software\Microsoft\Windows\CurrentVersion\Run'
 APPROVED_KEY = r'Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved'
@@ -185,34 +191,140 @@ def _active(service):
     return service.get('state') in ('running', 'starting', 'continuing', 'pausing', 'paused')
 
 
+def _macos_processes(run=subprocess.run):
+    """[(pid, ppid, command)] for processes on macOS."""
+    try:
+        proc = run(['ps', '-ax', '-o', 'pid=,ppid=,command='],
+                   stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                   encoding='utf-8', errors='replace', timeout=6)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise ClaudeAppError('无法读取进程列表') from error
+    if proc.returncode != 0:
+        raise ClaudeAppError('无法读取进程列表')
+    rows = []
+    for raw in (proc.stdout or '').splitlines():
+        parts = raw.strip().split(None, 2)
+        if len(parts) < 3:
+            continue
+        try:
+            pid, ppid = int(parts[0]), int(parts[1])
+        except ValueError:
+            continue
+        rows.append((pid, ppid, parts[2]))
+    return rows
+
+
+def _macos_visible_window_pids():
+    """Owner PIDs of visible on-screen normal-layer windows on macOS (no Screen Recording needed)."""
+    try:
+        import Quartz
+        info = Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionOnScreenOnly, Quartz.kCGNullWindowID)
+        pids = set()
+        for win in info or ():
+            if win.get('kCGWindowLayer', -1) != 0:
+                continue
+            bounds = win.get('kCGWindowBounds') or {}
+            if float(bounds.get('Width', 0)) > 1 and float(bounds.get('Height', 0)) > 1:
+                pid = win.get('kCGWindowOwnerPID')
+                if pid is not None:
+                    pids.add(int(pid))
+        return pids
+    except Exception:
+        pass
+    try:
+        cg = ctypes.CDLL('/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics')
+        cf = ctypes.CDLL('/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation')
+        cg.CGWindowListCopyWindowInfo.restype = ctypes.c_void_p
+        cg.CGWindowListCopyWindowInfo.argtypes = (ctypes.c_uint32, ctypes.c_uint32)
+        cf.CFArrayGetCount.restype = ctypes.c_long
+        cf.CFArrayGetCount.argtypes = (ctypes.c_void_p,)
+        cf.CFArrayGetValueAtIndex.restype = ctypes.c_void_p
+        cf.CFArrayGetValueAtIndex.argtypes = (ctypes.c_void_p, ctypes.c_long)
+        cf.CFDictionaryGetValue.restype = ctypes.c_void_p
+        cf.CFDictionaryGetValue.argtypes = (ctypes.c_void_p, ctypes.c_void_p)
+        cf.CFStringCreateWithCString.restype = ctypes.c_void_p
+        cf.CFStringCreateWithCString.argtypes = (ctypes.c_void_p, ctypes.c_char_p, ctypes.c_uint32)
+        cf.CFNumberGetValue.restype = ctypes.c_bool
+        cf.CFNumberGetValue.argtypes = (ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p)
+        cf.CFRelease.argtypes = (ctypes.c_void_p,)
+        arr = cg.CGWindowListCopyWindowInfo(1, 0)
+        if not arr:
+            return set()
+        refs = [arr]
+        try:
+            k_layer = cf.CFStringCreateWithCString(None, b'kCGWindowLayer', 0x08000100)
+            k_pid = cf.CFStringCreateWithCString(None, b'kCGWindowOwnerPID', 0x08000100)
+            k_bounds = cf.CFStringCreateWithCString(None, b'kCGWindowBounds', 0x08000100)
+            k_w = cf.CFStringCreateWithCString(None, b'Width', 0x08000100)
+            k_h = cf.CFStringCreateWithCString(None, b'Height', 0x08000100)
+            refs.extend([k_layer, k_pid, k_bounds, k_w, k_h])
+            pids = set()
+            for i in range(cf.CFArrayGetCount(arr)):
+                d = cf.CFArrayGetValueAtIndex(arr, i)
+                lv, pv = ctypes.c_int64(), ctypes.c_int64()
+                lref = cf.CFDictionaryGetValue(d, k_layer)
+                pref = cf.CFDictionaryGetValue(d, k_pid)
+                bref = cf.CFDictionaryGetValue(d, k_bounds)
+                if not (lref and pref and bref):
+                    continue
+                if cf.CFNumberGetValue(lref, 4, ctypes.byref(lv)) and lv.value == 0:
+                    if cf.CFNumberGetValue(pref, 4, ctypes.byref(pv)):
+                        w, h = ctypes.c_double(), ctypes.c_double()
+                        wref = cf.CFDictionaryGetValue(bref, k_w)
+                        href = cf.CFDictionaryGetValue(bref, k_h)
+                        if wref and href and cf.CFNumberGetValue(wref, 6, ctypes.byref(w)) and cf.CFNumberGetValue(href, 6, ctypes.byref(h)):
+                            if w.value > 1 and h.value > 1:
+                                pids.add(int(pv.value))
+            return pids
+        finally:
+            for ref in refs:
+                if ref:
+                    cf.CFRelease(ref)
+    except Exception:
+        return set()
+
+
 def classify(processes):
     """Desktop-app processes, their root (main) processes and the Claude Code sessions they host."""
+    all_markers = DESKTOP_MARKERS + MAC_DESKTOP_MARKERS
     desktop = {pid: (ppid, path) for pid, ppid, path in processes
-               if any(marker in str(path).lower() for marker in DESKTOP_MARKERS)}
+               if any(marker in str(path).lower() for marker in all_markers)}
     roots = sorted(pid for pid, (ppid, _path) in desktop.items() if ppid not in desktop)
     code = sorted(pid for pid, ppid, path in processes
-                  if CODE_MARKER in str(path).lower() and ppid in desktop)
+                  if (CODE_MARKER in str(path).lower() or MAC_CODE_MARKER in str(path).lower())
+                  and ppid in desktop)
     kind = None
     if desktop:
-        kind = 'msix' if any('\\windowsapps\\' in str(path).lower() for _ppid, path in desktop.values()) else 'classic'
+        low_paths = [str(path).lower() for _ppid, path in desktop.values()]
+        if any('\\windowsapps\\' in p for p in low_paths):
+            kind = 'msix'
+        elif any('/claude.app/contents/' in p for p in low_paths):
+            kind = 'macos_app'
+        else:
+            kind = 'classic'
     return {'desktop': sorted(desktop), 'roots': roots, 'code': code, 'kind': kind}
 
 
-def status(processes=None, window_pids=None, services=None):
+def status(processes=None, window_pids=None, services=None, system=None):
     """{'running', 'window', 'background', 'processes', 'code_sessions', 'services', 'kind'}; never raises.
 
     Real services are queried only together with the real process list (fakes stay fakes).
     """
-    if processes is None and platform.system() != 'Windows':
+    sys_name = system or platform.system()
+    if processes is None and sys_name not in ('Windows', 'Darwin'):
         return {'running': False, 'window': False, 'background': False, 'processes': 0, 'code_sessions': 0,
                 'services': 0, 'kind': None, 'supported': False}
-    if services is None and processes is not None:
+    if services is None and (processes is not None or sys_name == 'Darwin'):
         services = []
     active = [service for service in claude_services(services) if _active(service)]
     try:
-        processes = _windows_processes() if processes is None else processes
+        if processes is None:
+            processes = _macos_processes() if sys_name == 'Darwin' else _windows_processes()
         found = classify(processes)
-        windows = _windows_visible_window_pids() if window_pids is None and found['desktop'] else (window_pids or set())
+        if window_pids is None and found['desktop']:
+            windows = _macos_visible_window_pids() if sys_name == 'Darwin' else _windows_visible_window_pids()
+        else:
+            windows = window_pids or set()
     except (ClaudeAppError, OSError, AttributeError) as error:
         return {'running': bool(active), 'window': False, 'background': bool(active), 'processes': 0,
                 'code_sessions': 0, 'services': len(active), 'kind': None, 'supported': True, 'error': str(error)}
@@ -228,18 +340,56 @@ def _run(run, argv, timeout=30):
                creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
 
 
-def close(processes=None, run=subprocess.run, packaged=None, services=None):
-    """End the Claude app, its helpers and its services.
+def _close_macos(processes, found, real, run, kill, sleep):
+    targets = sorted(set(found['desktop']) | set(found['code']))
+    if not targets:
+        return {'closed': 0, 'helpers': 0, 'services': 0}
+    try:
+        run(['osascript', '-e', 'tell application id "%s" to quit' % MAC_BUNDLE_ID],
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    if real:
+        sleep(0.8)
+        found = classify(_macos_processes(run=run))
+        targets = sorted(set(found['desktop']) | set(found['code']))
+    failed = []
+    for pid in targets:
+        try:
+            kill(pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        except OSError:
+            failed.append(pid)
+    if real and targets:
+        sleep(0.8)
+        rem = classify(_macos_processes(run=run))
+        for pid in sorted(set(rem['desktop']) | set(rem['code'])):
+            try:
+                kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            except OSError:
+                if pid not in failed:
+                    failed.append(pid)
+    if failed:
+        raise ClaudeAppError('有 %d 个 Claude 进程没能结束，可能需要在活动监视器里结束' % len(failed))
+    return {'closed': len(found['roots']) or len(targets), 'helpers': 0, 'services': 0}
 
-    1. taskkill /T on each root process: the windows, background processes and hosted Claude Code.
-    2. Leftover processes with the Claude package identity (its RuntimeBroker and the like).
-    3. Stop Claude's services (CoworkVMService). Its access list lets any signed-in user stop it,
-       so no administrator rights are needed.
-    Real helpers and services are looked up only together with the real process list.
-    """
+
+def close(processes=None, run=subprocess.run, packaged=None, services=None,
+          system=None, kill=os.kill, sleep=time.sleep):
+    """End the Claude app, its helpers and its services."""
+    sys_name = system or platform.system()
     real = processes is None
-    processes = _windows_processes() if real else processes
+    if real:
+        processes = _macos_processes(run=run) if sys_name == 'Darwin' else _windows_processes()
     found = classify(processes)
+    use_macos = (system == 'Darwin') or (
+        system is None and (found['kind'] == 'macos_app' or (real and sys_name == 'Darwin'))
+    )
+    if use_macos:
+        return _close_macos(processes, found, real, run, kill, sleep)
     if packaged is None:
         packaged = packaged_pids(processes) if real else []
     if services is None and not real:
@@ -316,13 +466,47 @@ def _approved_enabled(data):
     return not (isinstance(data, (bytes, bytearray)) and data and data[0] & 1)
 
 
-def autostart(registry=None, startup_folder=None):
-    """[{'id','kind','name','enabled'}] Claude entries that start at login; [] when there are none.
+def _launch_agents_dir(home=None):
+    base = Path(home) if home is not None else Path(os.environ.get('HOME') or str(Path.home()))
+    return base / 'Library' / 'LaunchAgents'
 
-    Claude's CoworkVMService also starts at boot, but it is left alone on purpose (user decision):
-    it is not listed here; closing Claude still stops it.
-    """
-    if registry is None and platform.system() != 'Windows':
+
+def _macos_autostart(folder):
+    entries = []
+    if not folder or not folder.is_dir():
+        return entries
+    for item in sorted(folder.iterdir()):
+        if item.suffix.lower() != '.plist' or not item.is_file():
+            continue
+        try:
+            data = plistlib.loads(item.read_bytes())
+        except (OSError, plistlib.InvalidFileException, ValueError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        label = str(data.get('Label') or item.stem)
+        args = ' '.join(str(x) for x in (data.get('ProgramArguments') or ()))
+        program = str(data.get('Program') or '')
+        if not (NAME_PATTERN.search(item.name) or NAME_PATTERN.search(label)
+                or NAME_PATTERN.search(args) or NAME_PATTERN.search(program)):
+            continue
+        enabled = not bool(data.get('Disabled')) and bool(data.get('RunAtLoad', True))
+        entries.append({
+            'id': 'launchagent:' + item.name,
+            'kind': 'launchagent',
+            'name': label + '（LaunchAgent）',
+            'enabled': enabled,
+            'locked': False,
+        })
+    return entries
+
+
+def autostart(registry=None, startup_folder=None, system=None, launch_agents_dir=None):
+    """[{'id','kind','name','enabled'}] Claude entries that start at login; [] when there are none."""
+    sys_name = system or platform.system()
+    if registry is None and startup_folder is None and sys_name == 'Darwin':
+        return _macos_autostart(Path(launch_agents_dir) if launch_agents_dir is not None else _launch_agents_dir())
+    if registry is None and sys_name != 'Windows':
         return []
     registry = registry or Registry()
     entries = []
@@ -352,9 +536,37 @@ def autostart(registry=None, startup_folder=None):
     return entries
 
 
-def disable_autostart(entry_id, registry=None):
-    """Turn one entry off the way Windows Settings does; reversible from Settings > Apps > Startup."""
+def disable_autostart(entry_id, registry=None, launch_agents_dir=None, run=subprocess.run):
+    """Turn one entry off; reversible from System Settings or Task Manager."""
     kind, _, rest = entry_id.partition(':')
+    if kind == 'launchagent':
+        if not rest or '/' in rest or '\\' in rest or '..' in rest or not rest.endswith('.plist'):
+            raise ClaudeAppError('不是 Claude 的启动项')
+        folder = Path(launch_agents_dir) if launch_agents_dir is not None else _launch_agents_dir()
+        target = folder / rest
+        if not target.is_file():
+            raise ClaudeAppError('找不到这个启动项')
+        try:
+            data = plistlib.loads(target.read_bytes())
+        except (OSError, plistlib.InvalidFileException, ValueError) as error:
+            raise ClaudeAppError('无法读取启动项配置') from error
+        if not isinstance(data, dict):
+            raise ClaudeAppError('不是有效的启动项配置')
+        label = str(data.get('Label') or '')
+        if not (NAME_PATTERN.search(rest) or NAME_PATTERN.search(label)):
+            raise ClaudeAppError('不是 Claude 的启动项')
+        data['Disabled'] = True
+        data['RunAtLoad'] = False
+        tmp = target.with_name(target.name + '.tmp')
+        tmp.write_bytes(plistlib.dumps(data))
+        os.replace(tmp, target)
+        if hasattr(os, 'getuid'):
+            try:
+                run(['launchctl', 'bootout', 'gui/%d' % os.getuid(), str(target)],
+                    stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=5)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+        return {'ok': True, 'id': entry_id}
     registry = registry or Registry()
     if kind == 'task':
         package, _, task = rest.partition(':')

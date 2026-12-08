@@ -81,7 +81,7 @@ class Check(unittest.TestCase):
         items = [release('v0.6.0'), release('v0.7.0'), release('v0.8.0', draft=True),
                  release('v0.9.0', prerelease=True), release('v0.6.1'), release('nightly'), 'junk']
         get = fake(items)
-        result = update.check(get=get, current='0.6.0', clock=lambda: 0)
+        result = update.check(get=get, current='0.6.0', clock=lambda: 0, system='Windows')
         self.assertEqual(get.calls, [update.RELEASES_API])
         self.assertTrue(result['ok'] and result['update'])
         self.assertEqual([r['version'] for r in result['releases']], ['0.7.0', '0.6.1'])
@@ -128,7 +128,7 @@ class Check(unittest.TestCase):
                 raise urllib.error.HTTPError(url, 403, 'rate limit exceeded', {}, None)
             return 200, notes
         result = update.check(get=get, current='0.6.0', clock=lambda: 0,
-                              resolve=lambda url: asked.append(url) or PAGE + '/tag/v0.9.0')
+                              resolve=lambda url: asked.append(url) or PAGE + '/tag/v0.9.0', system='Windows')
         self.assertTrue(result['ok'])
         self.assertEqual(asked, [update.RELEASES_API, update.LATEST_PAGE,
                                  'https://raw.githubusercontent.com/SumitaRinku/CCGuard/v0.9.0/assets/monitor/release-notes.json'])
@@ -202,13 +202,13 @@ class Install(unittest.TestCase):
     def test_check_lists_the_checksum_file(self):
         item = release('v0.9.0')
         item['assets'].append({'name': 'SHA256SUMS-installer-0.9.0.txt', 'browser_download_url': PAGE + '/download/v0.9.0/SHA256SUMS-installer-0.9.0.txt'})
-        top = update.check(get=fake([item]), current='0.6.0')['releases'][0]
+        top = update.check(get=fake([item]), current='0.6.0', system='Windows')['releases'][0]
         self.assertEqual(top['sums_url'], PAGE + '/download/v0.9.0/SHA256SUMS-installer-0.9.0.txt')
 
     def test_verified_download(self):
         with tempfile.TemporaryDirectory() as folder:
             download = self.fake()
-            path = update.download_installer(self.release(), folder, download=download)
+            path = update.download_installer(self.release(), folder, download=download, system='Windows')
             self.assertEqual(path.read_bytes(), self.DATA)
             self.assertEqual(path.name, self.NAME)
             self.assertEqual(len(download.calls), 2)
@@ -216,7 +216,7 @@ class Install(unittest.TestCase):
     def test_hash_mismatch_is_refused_and_nothing_kept(self):
         with tempfile.TemporaryDirectory() as folder:
             with self.assertRaises(update.UpdateError):
-                update.download_installer(self.release(), folder, download=self.fake(data=b'tampered'))
+                update.download_installer(self.release(), folder, download=self.fake(data=b'tampered'), system='Windows')
             self.assertEqual(list(Path(folder).iterdir()), [])
 
     def test_only_this_repositorys_installer(self):
@@ -224,14 +224,14 @@ class Install(unittest.TestCase):
                     self.release(sums_url=None),
                     self.release(installer_url=PAGE + '/download/v0.9.0/other.exe')):
             with tempfile.TemporaryDirectory() as folder, self.assertRaises(update.UpdateError):
-                update.download_installer(bad, folder, download=self.fake())
+                update.download_installer(bad, folder, download=self.fake(), system='Windows')
 
     def test_sums_must_name_the_file(self):
         with tempfile.TemporaryDirectory() as folder, self.assertRaises(update.UpdateError):
-            update.download_installer(self.release(), folder, download=self.fake(sums=b'abc  other.exe\n'))
+            update.download_installer(self.release(), folder, download=self.fake(sums=b'abc  other.exe\n'), system='Windows')
 
     def test_installer_waits_for_ccguard_then_runs_silently_and_relaunches(self):
-        command = update.install_command(r"C:\Users\o'brien\CCGuard-Setup-0.9.0.exe", 4242)
+        command = update.install_command(r"C:\Users\o'brien\CCGuard-Setup-0.9.0.exe", 4242, system='Windows')
         self.assertEqual(command[0], 'powershell.exe')
         script = command[-1]
         self.assertTrue(script.startswith('Wait-Process -Id 4242'))
@@ -252,11 +252,40 @@ time.sleep(1.5)
 class InstallLaunch(unittest.TestCase):
     def test_waiter_is_hidden_but_not_detached(self):
         seen = {}
-        update.start_install('setup.exe', wait_pid=7, popen=lambda argv, **kw: seen.update(kw, argv=argv))
+        update.start_install('setup.exe', wait_pid=7, popen=lambda argv, **kw: seen.update(kw, argv=argv), system='Windows')
         self.assertEqual(seen['creationflags'] & 0x00000008, 0)      # DETACHED_PROCESS kills PowerShell 5.1
         if sys.platform == 'win32':
             self.assertEqual(seen['creationflags'], 0x08000000)       # CREATE_NO_WINDOW
         self.assertIn('Wait-Process -Id 7', seen['argv'][-1])
+
+    def test_macos_check_download_and_open_dmg(self):
+        import hashlib
+        dmg_name = 'CCGuard-0.9.2-macOS-arm64.dmg'
+        sums_name = 'SHA256SUMS-macos-arm64-0.9.2.txt'
+        item = release('v0.9.2', assets=[
+            {'name': dmg_name, 'browser_download_url': PAGE + '/download/v0.9.2/' + dmg_name},
+            {'name': sums_name, 'browser_download_url': PAGE + '/download/v0.9.2/' + sums_name},
+        ])
+        res = update.check(get=fake([item]), current='0.9.1', system='Darwin')
+        self.assertTrue(res['update'])
+        top = res['releases'][0]
+        self.assertTrue(top['installer_url'].endswith(dmg_name))
+        self.assertTrue(top['sums_url'].endswith(sums_name))
+
+        dmg_bytes = b'fake-dmg-bytes'
+        digest = hashlib.sha256(dmg_bytes).hexdigest()
+        sums_bytes = ('%s  %s\n' % (digest, dmg_name)).encode()
+        with tempfile.TemporaryDirectory() as folder:
+            path = update.download_installer(
+                top, folder,
+                download=lambda url, limit=None: sums_bytes if url.endswith('.txt') else dmg_bytes,
+                system='Darwin',
+            )
+            self.assertEqual(path.name, dmg_name)
+        seen = {}
+        update.start_install('/tmp/CCGuard-0.9.2-macOS-arm64.dmg',
+                             popen=lambda argv, **kw: seen.update(kw, argv=argv), system='Darwin')
+        self.assertEqual(seen['argv'], ['open', '/tmp/CCGuard-0.9.2-macOS-arm64.dmg'])
 
     @unittest.skipUnless(sys.platform == 'win32', 'Windows PowerShell')
     def test_installer_starts_after_ccguard_has_exited(self):

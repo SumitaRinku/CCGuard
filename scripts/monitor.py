@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import plistlib
 import re
 import secrets
 import shutil
@@ -38,8 +39,8 @@ PREFIX = re.compile(r'[A-Za-z0-9_.-]{1,32}\Z')
 TUN_HINTS = ('meta tunnel', 'mihomo', 'clash', 'flclash', 'sing-tun', 'sing-box', 'hiddify',
              'nekoray', 'nekobox', 'v2rayn', 'tun2socks', 'wintun', 'wireguard')
 
-# Known Windows proxy clients. A preset fills process names, TUN hints and the config format;
-# every field can still be overridden from the private monitor.json.
+# Known proxy clients across Windows and macOS. A preset fills process names, TUN hints and the
+# config format; every field can still be overridden from the private monitor.json.
 CLIENT_PRESETS = {
     'flclash': {
         'label': 'FlClash',
@@ -48,6 +49,10 @@ CLIENT_PRESETS = {
         'config_format': 'clash',
         # Default locations of the config the core actually loads; used when runtime_config is empty.
         'runtime_configs': (('APPDATA', 'com.follow', 'clash', 'config.yaml'),),
+        'runtime_configs_macos': (
+            ('Library', 'Application Support', 'com.follow', 'clash', 'config.yaml'),
+            ('Library', 'Application Support', 'FlClash', 'config.yaml'),
+        ),
     },
     'clash-verge-rev': {
         'label': 'Clash Verge Rev',
@@ -55,12 +60,18 @@ CLIENT_PRESETS = {
         'tun_patterns': ('clash', 'mihomo', 'meta'),
         'config_format': 'clash',
         'runtime_configs': (('APPDATA', 'io.github.clash-verge-rev.clash-verge-rev', 'clash-verge.yaml'),),
+        'runtime_configs_macos': (
+            ('Library', 'Application Support', 'io.github.clash-verge-rev.clash-verge-rev', 'clash-verge.yaml'),
+        ),
     },
     'clash-nyanpasu': {
         'label': 'Clash Nyanpasu',
         'process_names': ('clash-nyanpasu', 'mihomo', 'clash-meta'),
         'tun_patterns': ('nyanpasu', 'mihomo', 'meta'),
         'config_format': 'clash',
+        'runtime_configs_macos': (
+            ('Library', 'Application Support', 'io.github.clash-nyanpasu.clash-nyanpasu', 'clash-config.yaml'),
+        ),
     },
     'clash-for-windows': {
         'label': 'Clash for Windows',
@@ -70,15 +81,22 @@ CLIENT_PRESETS = {
     },
     'mihomo': {
         'label': 'Mihomo / Clash.Meta',
-        'process_names': ('mihomo', 'clash-meta'),
+        'process_names': ('mihomo', 'clash-meta', 'Clash Party', 'mihomo-party', 'ClashX Meta', 'ClashX Pro'),
         'tun_patterns': ('mihomo', 'meta tunnel', 'clash'),
         'config_format': 'clash',
+        'runtime_configs_macos': (
+            ('.config', 'mihomo', 'config.yaml'),
+            ('Library', 'Application Support', 'mihomo-party', 'work', 'config.yaml'),
+        ),
     },
     'sing-box': {
         'label': 'sing-box',
-        'process_names': ('sing-box',),
+        'process_names': ('sing-box', 'SFM'),
         'tun_patterns': ('sing-box', 'sing-tun'),
         'config_format': 'sing-box',
+        'runtime_configs_macos': (
+            ('.config', 'sing-box', 'config.json'),
+        ),
     },
     'hiddify': {
         'label': 'Hiddify',
@@ -87,9 +105,9 @@ CLIENT_PRESETS = {
         'config_format': 'sing-box',
     },
     'v2rayn': {
-        'label': 'v2rayN',
-        'process_names': ('v2rayN', 'xray', 'v2ray'),
-        'tun_patterns': ('v2rayn', 'tun2socks'),
+        'label': 'v2rayN / V2rayU',
+        'process_names': ('v2rayN', 'V2rayU', 'xray', 'v2ray'),
+        'tun_patterns': ('v2rayn', 'v2rayu', 'tun2socks'),
         'config_format': 'xray',
     },
     'nekoray': {
@@ -97,6 +115,24 @@ CLIENT_PRESETS = {
         'process_names': ('nekoray', 'nekobox', 'sing-box', 'xray'),
         'tun_patterns': ('nekoray', 'nekobox', 'sing-tun'),
         'config_format': 'auto',
+    },
+    'shadowrocket': {
+        'label': 'Shadowrocket',
+        'process_names': ('Shadowrocket',),
+        'tun_patterns': ('utun',),
+        'config_format': 'auto',
+    },
+    'surge': {
+        'label': 'Surge',
+        'process_names': ('Surge', 'Surge-Helper'),
+        'tun_patterns': ('utun',),
+        'config_format': 'auto',
+    },
+    'stash': {
+        'label': 'Stash',
+        'process_names': ('Stash',),
+        'tun_patterns': ('utun',),
+        'config_format': 'clash',
     },
 }
 
@@ -457,13 +493,14 @@ def _blocked(value):
     return str(value).strip().lower() in ('block', '4')
 
 
-def find_runtime_config(client, env=None):
+def find_runtime_config(client, env=None, system=None):
     """The client's runtime config at its known default location, or None.
 
     Only presets with a documented location are searched; with no client every such location is
     tried. When several exist, the most recently written one wins (the client rewrites it on start).
     """
     env = os.environ if env is None else env
+    sys_name = system or platform.system()
     presets = [CLIENT_PRESETS[client]] if client in CLIENT_PRESETS else list(CLIENT_PRESETS.values())
     found = []
     for preset in presets:
@@ -477,6 +514,16 @@ def find_runtime_config(client, env=None):
                     found.append((candidate.stat().st_mtime, preset['label'], candidate))
             except OSError:
                 continue
+        if sys_name == 'Darwin' or env.get('HOME'):
+            home = env.get('HOME') or (str(Path.home()) if sys_name == 'Darwin' and env is os.environ else '')
+            if home:
+                for parts in preset.get('runtime_configs_macos', ()):
+                    candidate = Path(home).joinpath(*parts)
+                    try:
+                        if candidate.is_file():
+                            found.append((candidate.stat().st_mtime, preset['label'], candidate))
+                    except OSError:
+                        continue
     if not found:
         return None
     found.sort(key=lambda item: item[0], reverse=True)
@@ -523,7 +570,8 @@ def find_tun_adapters(profile, adapters):
     """Configured adapter name wins; otherwise match TUN-ish name/description hints.
 
     Matching is case-insensitive and substring-based so adapter renames between client
-    versions do not break detection.
+    versions do not break detection. On macOS, MacProbes pre-marks active IPv4/routed utun
+    interfaces with `is_tun=True` so system iCloud/Continuity utun interfaces are excluded.
     """
     configured = str(profile.get('tun_adapter') or '').strip().casefold()
     hints = list(TUN_HINTS) + list(profile.get('tun_patterns') or [])
@@ -537,6 +585,9 @@ def find_tun_adapters(profile, adapters):
         if configured and configured != 'auto' and (
                 name.casefold() == configured or description.casefold() == configured):
             exact.append(adapter)
+        elif 'is_tun' in adapter:
+            if adapter.get('is_tun'):
+                hinted.append(adapter)
         elif any(hint in haystack for hint in hints):
             hinted.append(adapter)
     return exact + hinted
@@ -544,10 +595,18 @@ def find_tun_adapters(profile, adapters):
 
 def _physical(adapters, tuns=()):
     tun_names = {_name(adapter).casefold() for adapter in tuns or []}
-    return [a for a in adapters
-            if isinstance(a, dict) and _name(a).casefold() not in tun_names
-            and not VIRTUAL.search(str(a.get('InterfaceDescription') or a.get('description') or ''))
-            and str(a.get('Status') or a.get('status') or '').lower() == 'up']
+    out = []
+    for a in adapters:
+        if not isinstance(a, dict) or _name(a).casefold() in tun_names:
+            continue
+        if str(a.get('Status') or a.get('status') or '').lower() != 'up':
+            continue
+        if 'is_physical' in a:
+            if a.get('is_physical'):
+                out.append(a)
+        elif not VIRTUAL.search(str(a.get('InterfaceDescription') or a.get('description') or '')):
+            out.append(a)
+    return out
 
 
 def _addresses(value):
@@ -588,7 +647,24 @@ SOURCES = {
     'dns_servers': 'Get-DnsClientServerAddress -AddressFamily IPv4',
     'os_ipv6': 'Get-NetAdapterBinding -ComponentID ms_tcpip6',
 }
+MACOS_SOURCES = {
+    'proxy_core': 'ps -ax -o comm=',
+    'tun_adapter': 'ifconfig -a',
+    'default_route': 'netstat -rn -f inet',
+    'firewall_block': 'pfctl -s info / anchor ccguard',
+    'guardian_rules': 'pfctl -a ccguard -sr',
+    'core_ipv6': '代理核心运行配置',
+    'strict_route': '代理核心运行配置',
+    'dns_hijack': '代理核心运行配置',
+    'dns_servers': 'networksetup / scutil --dns',
+    'os_ipv6': 'networksetup -getinfo / ifconfig',
+}
 EVIDENCE_LIMIT = 8
+
+
+def sources_for(raw=None, system=None):
+    sys_name = (raw.get('platform') if isinstance(raw, dict) else None) or system or platform.system()
+    return MACOS_SOURCES if sys_name == 'Darwin' else SOURCES
 
 
 def _names(items, limit=EVIDENCE_LIMIT):
@@ -604,12 +680,17 @@ def evaluate(cfg, raw, core):
     file paths, because the state is shared with the tray and the local web page.
     """
     data = _norm(raw)
+    is_macos = (isinstance(raw, dict) and raw.get('platform') == 'Darwin') or (
+        not isinstance(raw, dict) and platform.system() == 'Darwin'
+    )
+    pf_denied = bool(isinstance(raw, dict) and raw.get('pf_permission_denied'))
+    sources = sources_for(raw)
     profile = proxy_profile(cfg)
     checks = []
 
     def add(check_id, state, code, evidence):
         checks.append({'id': check_id, 'state': state, 'code': code,
-                       'source': SOURCES.get(check_id, ''), 'evidence': list(evidence)})
+                       'source': sources.get(check_id, ''), 'evidence': list(evidence)})
 
     running = {str(n).casefold().removesuffix('.exe') for n in (data['processes'] or [])}
     wanted = {str(n).casefold().removesuffix('.exe')
@@ -660,10 +741,17 @@ def evaluate(cfg, raw, core):
         configured = str(profile.get('tun_adapter') or '').strip().casefold()
         if configured and configured != 'auto':
             tun_aliases.add(configured)
-        lines = ['%s：跃点 %s + 接口跃点 %s' % (route.get('InterfaceAlias') or '未知',
-                                             route.get('RouteMetric'), route.get('InterfaceMetric'))
-                 for route in sorted(routes, key=weight)[:EVIDENCE_LIMIT]]
-        lines.insert(0, '共 %d 条默认路由，跃点之和最小的生效' % len(routes))
+        lines = []
+        for route in sorted(routes, key=weight)[:EVIDENCE_LIMIT]:
+            alias = route.get('InterfaceAlias') or '未知'
+            if route.get('kind') == 'split':
+                count = route.get('split_count')
+                lines.append('%s：分裂默认路由覆盖公网网段%s' % (alias, '（%d 条）' % count if count else ''))
+            else:
+                lines.append('%s：跃点 %s + 接口跃点 %s' % (alias, route.get('RouteMetric'), route.get('InterfaceMetric')))
+        lines.insert(0, '共 %d 条路由入口，优先级最高的生效' % len(routes)
+                     if any(r.get('kind') == 'split' for r in routes)
+                     else '共 %d 条默认路由，跃点之和最小的生效' % len(routes))
         if str(best.get('InterfaceAlias') or '').casefold() in tun_aliases:
             add('default_route', 'ok', 'DEFAULT_ROUTE_VIA_TUN', lines + ['生效的是 TUN 网卡 %s' % best.get('InterfaceAlias')])
         else:
@@ -672,7 +760,13 @@ def evaluate(cfg, raw, core):
 
     firewall = data['firewall']
     if firewall is None:
-        add('firewall_block', 'unknown', 'FIREWALL_QUERY_UNAVAILABLE', ['读取防火墙配置文件失败'])
+        if is_macos and not cfg['firewall']['expect_default_block']:
+            add('firewall_block', 'ok', 'DEFAULT_OUTBOUND_NOT_REQUIRED', ['配置未要求 macOS PF 默认阻止出站'])
+        elif is_macos and pf_denied:
+            add('firewall_block', 'unknown', 'FIREWALL_QUERY_UNAVAILABLE',
+                ['读取 macOS PF 状态需要 root 权限（普通用户无权访问 /dev/pf）'])
+        else:
+            add('firewall_block', 'unknown', 'FIREWALL_QUERY_UNAVAILABLE', ['读取防火墙配置文件失败'])
     else:
         lines = ['%s：%s，默认出站 %s' % (p.get('Name') or '未知', '已启用' if _flag(p.get('Enabled')) else '已关闭',
                                       '阻止' if _blocked(p.get('DefaultOutboundAction')) else '允许')
@@ -690,7 +784,13 @@ def evaluate(cfg, raw, core):
     rules = data['rules']
     prefix = cfg['firewall']['allow_rule_prefix']
     if rules is None:
-        add('guardian_rules', 'unknown', 'RULE_QUERY_UNAVAILABLE', ['读取防火墙规则失败'])
+        if is_macos and cfg['firewall']['min_allow_rules'] == 0:
+            add('guardian_rules', 'ok', 'GUARDIAN_RULES_NOT_CHECKED', ['配置未要求校验 PF 放行规则下限'])
+        elif is_macos and pf_denied:
+            add('guardian_rules', 'unknown', 'RULE_QUERY_UNAVAILABLE',
+                ['读取 macOS PF 放行规则需要 root 权限（普通用户无权访问 /dev/pf）'])
+        else:
+            add('guardian_rules', 'unknown', 'RULE_QUERY_UNAVAILABLE', ['读取防火墙规则失败'])
     else:
         count = sum(1 for item in rules if isinstance(item, str) and item.startswith(prefix))
         lines = ['启用的出站放行规则 %d 条' % len(rules),
@@ -871,8 +971,15 @@ def states_of(state):
     return {check['id']: check['state'] for check in (state or {}).get('checks', [])}
 
 
+def default_probes():
+    if platform.system() == 'Darwin':
+        import macos_probes
+        return macos_probes.MacProbes()
+    return WindowsProbes()
+
+
 def state_of(cfg, providers=None):
-    providers = providers or WindowsProbes()
+    providers = providers or default_probes()
     profile = proxy_profile(cfg)
     raw = providers.collect()
     core = read_core_config(profile['runtime_config'], profile['config_format'])
@@ -888,10 +995,10 @@ def state_of(cfg, providers=None):
 
 def detect(providers=None):
     """Candidate proxy cores and TUN adapters for the current host; no configuration needed."""
-    providers = providers or WindowsProbes()
+    providers = providers or default_probes()
     raw = providers.collect()
     if not isinstance(raw, dict):
-        raise MonitorError('无法读取本机状态：监测仅支持 Windows，或需要以普通用户运行。')
+        raise MonitorError('无法读取本机状态：监测支持 Windows 与 macOS，请以普通用户运行。')
     processes = [str(item) for item in raw.get('processes') or []]
     known = {name.casefold().removesuffix('.exe') for name in KNOWN_CORES}
     cores = sorted({item for item in processes
@@ -917,7 +1024,7 @@ def collect_state(cfg, providers=None):
 
 class Store:
     def __init__(self, cfg, path, providers=None):
-        self.cfg, self.path, self.providers = cfg, path, providers or WindowsProbes()
+        self.cfg, self.path, self.providers = cfg, path, providers or default_probes()
         self.lock = threading.Lock()
         self.refresh_lock = threading.Lock()
         self.current = {'schema_version': SCHEMA, 'target_ref': cfg['target'], 'checked_at': 0,
@@ -1017,13 +1124,31 @@ def _ps_quote(value):
     return "'" + str(value).replace("'", "''") + "'"
 
 
-def tray_argv(state_path, url, cfg, show_file='', owner_pid=None, quit_file=''):
+def tray_argv(state_path, url, cfg, show_file='', owner_pid=None, quit_file='', system=None, frozen=None):
     """The tray exits on its own once owner_pid (the monitoring process) is gone."""
+    sys_name = system or platform.system()
+    pid = str(os.getpid() if owner_pid is None else int(owner_pid))
+    if sys_name == 'Darwin':
+        is_frozen = FROZEN if frozen is None else frozen
+        script = [] if is_frozen else [str(Path(__file__).resolve())]
+        argv = [sys.executable] + script + [
+            'tray-helper', '--state-path', str(state_path), '--icon-dir', str(ICON_DIR),
+            '--interval-seconds', str(cfg['alerts']['interval_seconds']),
+            '--cooldown-seconds', str(cfg['alerts']['cooldown_seconds']),
+            '--owner-pid', pid,
+        ]
+        if url:
+            argv += ['--url', url]
+        if show_file:
+            argv += ['--show-file', str(show_file)]
+        if quit_file:
+            argv += ['--quit-file', str(quit_file)]
+        return argv
     argv = ['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden',
             '-File', str(ASSETS / 'tray.ps1'), '-StatePath', str(state_path), '-Url', url,
             '-IconDir', str(ICON_DIR), '-IntervalSeconds', str(cfg['alerts']['interval_seconds']),
             '-CooldownSeconds', str(cfg['alerts']['cooldown_seconds']),
-            '-OwnerPid', str(os.getpid() if owner_pid is None else int(owner_pid))]
+            '-OwnerPid', pid]
     if show_file:
         argv += ['-ShowFile', str(show_file)]
     if quit_file:
@@ -1033,14 +1158,16 @@ def tray_argv(state_path, url, cfg, show_file='', owner_pid=None, quit_file=''):
 
 def spawn_tray(state_path, url, cfg, show_file='', quit_file=''):
     argv = tray_argv(state_path, url, cfg, show_file, quit_file=quit_file)
+    kwargs = {'creationflags': getattr(subprocess, 'CREATE_NO_WINDOW', 0)} if os.name == 'nt' else {'start_new_session': True}
     try:
-        return subprocess.Popen(argv, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        return subprocess.Popen(argv, **kwargs)
     except OSError:
         return None
 
 
 APP_ID = 'CCGuard.Monitor'
 APP_NAME = 'CCGuard'
+LAUNCH_AGENT_LABEL = 'io.github.sumitarinku.ccguard'
 SHORTCUT_TOOL = ASSETS / 'notifier-shortcut.ps1'
 
 
@@ -1119,21 +1246,70 @@ def startup_shortcut():
     return Path(appdata) / 'Microsoft' / 'Windows' / 'Start Menu' / 'Programs' / 'Startup' / (APP_NAME + '.lnk')
 
 
+def launch_agent_path(home=None):
+    """Per-user macOS LaunchAgent plist for optional login autostart (no admin rights)."""
+    base = Path(home) if home is not None else Path(os.environ.get('HOME') or str(Path.home()))
+    return base / 'Library' / 'LaunchAgents' / (LAUNCH_AGENT_LABEL + '.plist')
+
+
 def autostart_status(runner=subprocess.run, path=None):
-    """{'enabled': bool, ...}: the Startup shortcut exists and carries our app id."""
+    """{'enabled': bool, ...}: Windows Startup shortcut or macOS LaunchAgent plist exists."""
+    sys_name = platform.system()
+    if sys_name == 'Darwin':
+        plist_path = Path(path) if path is not None else launch_agent_path()
+        enabled = False
+        if plist_path.is_file():
+            try:
+                data = plistlib.loads(plist_path.read_bytes())
+                enabled = isinstance(data, dict) and data.get('Label') == LAUNCH_AGENT_LABEL
+            except (OSError, plistlib.InvalidFileException, ValueError):
+                enabled = False
+        return {'enabled': enabled, 'path': str(plist_path)}
     _require_windows()
     result = _shortcut_tool('Status', path or startup_shortcut(), runner)
     return {'enabled': bool(result.get('registered')), 'path': result.get('path')}
 
 
 def enable_autostart(config_path, runner=subprocess.run, path=None):
-    """Opt-in: create a per-user Startup shortcut that opens the panel hidden in the tray."""
+    """Opt-in: create a per-user Startup shortcut (Windows) or LaunchAgent plist (macOS)."""
+    sys_name = platform.system()
+    if sys_name == 'Darwin':
+        config_path = Path(config_path).resolve()
+        load_config(config_path)
+        plist_path = Path(path) if path is not None else launch_agent_path()
+        plist_path.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            'Label': LAUNCH_AGENT_LABEL,
+            'ProgramArguments': launcher_argv(config_path, 0, hidden=True),
+            'RunAtLoad': True,
+            'KeepAlive': False,
+        }
+        tmp = plist_path.with_name(plist_path.name + '.tmp')
+        tmp.write_bytes(plistlib.dumps(payload))
+        os.replace(tmp, plist_path)
+        return {'registered': True, 'path': str(plist_path)}
+    if sys_name != 'Windows':
+        raise MonitorError('开机自启只支持 Windows 和 macOS。')
     return _install_shortcut(config_path, path or startup_shortcut(), True, runner)
 
 
 def disable_autostart(runner=subprocess.run, path=None):
-    """Remove only our Startup shortcut; never touches anything else."""
-    _require_windows()
+    """Remove only our Startup shortcut or LaunchAgent plist; never touches anything else."""
+    sys_name = platform.system()
+    if sys_name == 'Darwin':
+        plist_path = Path(path) if path is not None else launch_agent_path()
+        if not plist_path.is_file():
+            return {'removed': False, 'path': str(plist_path)}
+        try:
+            data = plistlib.loads(plist_path.read_bytes())
+        except (OSError, plistlib.InvalidFileException, ValueError):
+            raise MonitorError('无法读取开机自启配置，拒绝删除：' + str(plist_path)) from None
+        if not isinstance(data, dict) or data.get('Label') != LAUNCH_AGENT_LABEL:
+            raise MonitorError('该启动项不属于 CCGuard，拒绝删除。')
+        plist_path.unlink()
+        return {'removed': True, 'path': str(plist_path)}
+    if sys_name != 'Windows':
+        raise MonitorError('开机自启只支持 Windows 和 macOS。')
     return _shortcut_tool('Unregister', path or startup_shortcut(), runner)
 
 
@@ -1156,6 +1332,9 @@ def launcher_argv(config_path, idle_minutes, hidden=False, frozen=None):
 
 
 def default_config_path():
+    if platform.system() == 'Darwin' and not os.environ.get('LOCALAPPDATA'):
+        home = os.environ.get('HOME') or str(Path.home())
+        return Path(home) / 'Library' / 'Application Support' / APP_NAME / 'monitor.json'
     base = os.environ.get('LOCALAPPDATA') or os.environ.get('APPDATA')
     if not base:
         raise MonitorError('找不到当前用户的 LOCALAPPDATA 目录。')
@@ -1186,7 +1365,11 @@ def quickstart_config(path=None, client='auto', runtime_config='', providers=Non
         'target': platform.node(),
         'proxy': {'client': chosen, 'tun_adapter': 'auto', 'config_format': 'auto',
                   'runtime_config': runtime},
-        'firewall': {'expect_default_block': True, 'allow_rule_prefix': 'guardian-', 'min_allow_rules': 0},
+        'firewall': {
+            'expect_default_block': platform.system() != 'Darwin',
+            'allow_rule_prefix': 'guardian-',
+            'min_allow_rules': 0,
+        },
         'network': {'expect_dns_servers': [], 'expect_ipv6_disabled': True},
         'alerts': {'cooldown_seconds': 120, 'notify_states': ['fail', 'degraded'], 'interval_seconds': 5},
     }
@@ -1216,12 +1399,14 @@ def desktop(config_path, output, idle_minutes=0):
 
 
 def serve(cfg, state_dir, tray=False, open_browser=True, idle_minutes=15):
-    if platform.system() != 'Windows':
-        raise MonitorError('本版本的支持范围是 Windows。')
+    if platform.system() not in ('Windows', 'Darwin'):
+        raise MonitorError('本版本的支持范围是 Windows 与 macOS。')
     if os.name == 'nt':
         import ctypes
         if ctypes.windll.shell32.IsUserAnAdmin():
             raise MonitorError('请以普通用户启动监测，不需要管理员权限。')
+    elif hasattr(os, 'geteuid') and os.geteuid() == 0:
+        raise MonitorError('请以普通用户启动监测，不需要 root 权限。')
     state_dir = Path(state_dir)
     state_dir.mkdir(parents=True, exist_ok=True)
     state_path = state_dir / 'state.json'
@@ -1254,6 +1439,9 @@ def main(argv=None):
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, 'reconfigure'):
             stream.reconfigure(encoding='utf-8')
+    if argv and argv[0] == 'tray-helper':
+        import tray_mac
+        return tray_mac.main(argv[1:])
     from version import __version__
     parser = argparse.ArgumentParser(description='CCGuard 本机实时监测（只读、不联网）')
     parser.add_argument('--version', action='version', version='CCGuard ' + __version__)
@@ -1281,8 +1469,9 @@ def main(argv=None):
             print(('已创建配置：' if created else '沿用现有配置：') + str(config_path))
             if args.autostart:
                 result = enable_autostart(config_path)
-                print('已开启开机自启（仅当前用户）：' + result['path'] +
-                      '\n登录 Windows 后会自动打开面板并隐藏到托盘。关闭：autostart-disable')
+                hint = ('登录后会自动打开面板并隐藏到菜单栏。' if platform.system() == 'Darwin'
+                        else '登录 Windows 后会自动打开面板并隐藏到托盘。')
+                print('已开启开机自启（仅当前用户）：' + result['path'] + '\n' + hint + '关闭：autostart-disable')
             if args.no_launch:
                 return 0
             from monitor_webview import launch
@@ -1292,15 +1481,16 @@ def main(argv=None):
             if args.config is None:
                 raise MonitorError('请用 --config 指定监测配置；开机自启会用它启动面板。')
             result = enable_autostart(args.config)
-            print('已开启开机自启（仅当前用户）：' + result['path'] +
-                  '\n登录 Windows 后会自动打开面板并隐藏到托盘。关闭：autostart-disable')
+            hint = ('登录后会自动打开面板并隐藏到菜单栏。' if platform.system() == 'Darwin'
+                    else '登录 Windows 后会自动打开面板并隐藏到托盘。')
+            print('已开启开机自启（仅当前用户）：' + result['path'] + '\n' + hint + '关闭：autostart-disable')
             return 0
         if args.action == 'autostart-disable':
             result = disable_autostart()
             print('已关闭开机自启。' if result.get('removed') else '未开启，无需关闭。')
             return 0
         if args.action == 'autostart-status':
-            if platform.system() != 'Windows':
+            if platform.system() not in ('Windows', 'Darwin'):
                 print(json.dumps({'enabled': False}))
             else:
                 print(json.dumps(autostart_status(), ensure_ascii=False))
