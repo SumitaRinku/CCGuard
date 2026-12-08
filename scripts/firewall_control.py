@@ -10,7 +10,7 @@ active firewall rules, excluded interfaces, proxy processes, and TUN adapters so
 about missing outbound allow rules before locking the host offline.
 """
 import json
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import platform
 import re
 import subprocess
@@ -19,8 +19,8 @@ ACTIONS = ('Allow', 'Block')
 PROFILE_BITS = (1, 2, 4)
 PROFILE_NAMES = {1: '域', 2: '专用', 4: '公用'}
 PF_ANCHOR = 'ccguard'
-PF_ANCHOR_FILE = Path('/etc/pf.anchors/ccguard')
-PF_CONF_FILE = Path('/etc/pf.conf')
+PF_ANCHOR_FILE = PurePosixPath('/etc/pf.anchors/ccguard')
+PF_CONF_FILE = PurePosixPath('/etc/pf.conf')
 
 
 class FirewallError(Exception):
@@ -38,7 +38,8 @@ def macos_command(action):
     if action == 'Allow':
         shell = '/sbin/pfctl -a %s -F rules' % PF_ANCHOR
     else:
-        shell = '/sbin/pfctl -a %s -f %s && (/sbin/pfctl -e 2>/dev/null || true)' % (PF_ANCHOR, PF_ANCHOR_FILE)
+        shell = '/sbin/pfctl -a %s -f %s && (/sbin/pfctl -e 2>/dev/null || true)' % (
+            PF_ANCHOR, PF_ANCHOR_FILE.as_posix())
     script = 'do shell script "%s" with administrator privileges' % shell.replace('\\', '\\\\').replace('"', '\\"')
     return ['osascript', '-e', script]
 
