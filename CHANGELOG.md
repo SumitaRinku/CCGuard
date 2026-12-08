@@ -4,6 +4,7 @@
 
 ## 0.10.1（2026-12-08）
 
+- 发布：本仓库 `v0.10.1`（提交 `7e7fdfa`）。`CCGuard-Setup-0.10.1.exe` SHA-256 `abf99878ffabc02cadfdbc790bcc991ac814b8ccbbdfc783b3b6b24d83d5c724`（附 `SHA256SUMS-installer-0.10.1.txt`）；`CCGuard-0.10.1-macOS-arm64.dmg` SHA-256 `b2a5c32263c9d765d0f546c4f4f8a0af12d2db70a4888290e351edf9c10c15e7`（附 `SHA256SUMS-macos-arm64-0.10.1.txt`）；下载回的资产哈希均一致。发布构建 `Windows installer`（`#48014375659`）与 `macOS installer`（`#48014375540`）均通过，推送 CI（`Tests` `#48014017269`、`Windows installer` `#48014017323`、`macOS installer` `#48014017378`）全部通过。
 - 修复 macOS 打包版出口评分与检查更新报 `[SSL: CERTIFICATE_VERIFY_FAILED] unable to get local issuer certificate` 的问题：GitHub Actions 构建环境下的 Python OpenSSL 默认 CA 路径在用户 Mac 上不存在，导致打包应用内默认 SSL 上下文未加载任何根证书；在 `scripts/ip_score.py`、`scripts/app_update.py` 与 `packaging/ccguard_app.py` 增加系统 CA 证书包（`/etc/ssl/cert.pem`）回退与启动期设置，并在 `--self-test` 中校验 `tls ca bundle` 非空。
 - 修复 macOS 版 FlClash 运行配置自动识别：`CLIENT_PRESETS['flclash']['runtime_configs_macos']` 补充实际路径 `~/Library/Application Support/com.follow.clash/config.yaml`，使 `核心 IPv6`、`严格路由` 与 `DNS 接管` 不再显示“未知”。
 
