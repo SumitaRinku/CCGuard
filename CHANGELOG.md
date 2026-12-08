@@ -4,6 +4,7 @@
 
 ## 0.10.0（2026-12-08）
 
+- 发布：本仓库 `v0.10.0`（提交 `0f72b1c`）。`CCGuard-Setup-0.10.0.exe` SHA-256 `57a28eb7a3d33c361018d2ad13c7b8825cfe3ce2e95d1b8329ad94d93262892e`（附 `SHA256SUMS-installer-0.10.0.txt`）；`CCGuard-0.10.0-macOS-arm64.dmg` SHA-256 `a2274674bd65f4a18ace78660f17044f3595460708e48f8e2c1d189332eaa3ff`（附 `SHA256SUMS-macos-arm64-0.10.0.txt`）；下载回的资产哈希均一致。发布构建 `Windows installer`（`#48009652119`）与 `macOS installer`（`#48009652318`）均通过，推送 CI（`Tests` `#48009449636`、`Windows installer` `#48009449542`、`macOS installer` `#48009449513`）全部通过。
 - 新增 macOS（Apple Silicon `arm64`，macOS 13+）移植支持：
   - 新增 `scripts/macos_probes.py` 只读采集器：`ps` 进程识别、`ifconfig` 识别代理 IPv4/路由 `utun*`（排除系统链路本地 `utun`）与活跃物理网卡、`netstat -rn -f inet` 纯内存最长前缀匹配识别分裂默认路由（如 `1/8..128/1`）、`networksetup` / `scutil --dns` DNS 与 IPv6 检测、`pfctl` 只读探测（无权访问 `/dev/pf` 时不弹提权提示，按配置决定 `ok` 或 `unknown`）。
   - 扩展 `scripts/monitor.py`：支持 macOS 预设（含 Shadowrocket、Surge、Stash 及常见客户端 `~/Library/Application Support/...` 默认配置路径）、`~/Library/Application Support/CCGuard/monitor.json`、LaunchAgent（`~/Library/LaunchAgents/io.github.sumitarinku.ccguard.plist`）开机自启、`quickstart` 默认 `expect_default_block: false`，以及 `tray-helper` 菜单栏子进程入口。
