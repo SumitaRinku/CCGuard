@@ -420,6 +420,31 @@ class TunDetection(unittest.TestCase):
         self.assertEqual(states['dns_servers'], 'ok')
         self.assertEqual(states['os_ipv6'], 'ok')
 
+    def test_stale_disconnected_tun_does_not_shadow_the_live_one(self):
+        # Regression: FlClash leaves a disconnected "Wintun Userspace Tunnel" adapter behind
+        # and Windows lists it before the live "Meta Tunnel"; enumeration order alone reported
+        # the stale adapter as the TUN and the panel said it was 失效 although TUN was Up.
+        cfg = config(self.dir)
+        cfg['proxy'] = {'client': 'flclash', 'tun_adapter': 'auto', 'config_format': 'auto',
+                        'runtime_config': ''}
+        cfg = m.validate_config(cfg)
+        raw = raw_state(processes=['FlClashCore'], adapters=[
+            {'Name': '本地连接', 'InterfaceDescription': 'Wintun Userspace Tunnel', 'Status': 'Disconnected'},
+            {'Name': 'FlClash', 'InterfaceDescription': 'Meta Tunnel', 'Status': 'Up'},
+            {'Name': 'Ethernet', 'InterfaceDescription': 'Realtek', 'Status': 'Up'}],
+            routes=[{'InterfaceAlias': 'FlClash', 'RouteMetric': 0, 'InterfaceMetric': 0}])
+        states = self.states(cfg, raw)
+        self.assertEqual(states['tun_adapter'], 'ok')
+        self.assertEqual(states['default_route'], 'ok')
+
+    def test_all_tuns_down_still_fails(self):
+        cfg = config(self.dir)
+        cfg['proxy']['tun_adapter'] = 'auto'
+        raw = raw_state(adapters=[
+            {'Name': '本地连接', 'InterfaceDescription': 'Wintun Userspace Tunnel', 'Status': 'Disconnected'},
+            {'Name': 'Ethernet', 'InterfaceDescription': 'Realtek', 'Status': 'Up'}])
+        self.assertEqual(self.states(cfg, raw)['tun_adapter'], 'fail')
+
     def test_extra_tun_match_is_honoured(self):
         cfg = config(self.dir)
         cfg['proxy']['tun_adapter'] = 'auto'

@@ -2,6 +2,11 @@
 
 每个版本给出主要变化与验证方式；逐次提交的细节见 git 历史。面向用户的简短更新日志在 `assets/monitor/release-notes.json`，面板“关于”页显示。
 
+## Unreleased
+
+- 修复 TUN 自动识别被残留的断开网卡误导：Windows 上 FlClash 断开后留下的「本地连接（Wintun Userspace Tunnel）」在枚举中排在运行中的「FlClash（Meta Tunnel）」前面，`find_tun_adapters` 按枚举顺序取第一块，面板把 TUN 报成失效，尽管 TUN 已开启、默认路由也走它。现在自动识别按「Up 优先、命中客户端预设特征（`flclash`、`meta tunnel` 等）优先、枚举顺序兜底」排序；显式填写的 `proxy.tun_adapter` 仍最优先，即使它处于断开状态；macOS 由 `MacProbes` 标记的 `is_tun` 网卡仍排在最前。
+- 验证：Windows 11 用真实配置 `%LOCALAPPDATA%\CCGuard\monitor.json` 运行 `monitor.py check`：修复前 `tun_adapter` 为 fail（找到「本地连接」，状态 Disconnected），修复后为 ok（找到 FlClash，状态 Up）。`python -m unittest discover -s tests` 399 项通过（2 项跳过），`node tests/monitor-panel.cjs`、`node tests/monitor-interaction.cjs` 与 `python -m compileall -q scripts packaging tools` 通过。
+
 ## 0.10.1（2026-12-08）
 
 - 发布：本仓库 `v0.10.1`（提交 `7e7fdfa`）。`CCGuard-Setup-0.10.1.exe` SHA-256 `abf99878ffabc02cadfdbc790bcc991ac814b8ccbbdfc783b3b6b24d83d5c724`（附 `SHA256SUMS-installer-0.10.1.txt`）；`CCGuard-0.10.1-macOS-arm64.dmg` SHA-256 `b2a5c32263c9d765d0f546c4f4f8a0af12d2db70a4888290e351edf9c10c15e7`（附 `SHA256SUMS-macos-arm64-0.10.1.txt`）；下载回的资产哈希均一致。发布构建 `Windows installer`（`#48014375659`）与 `macOS installer`（`#48014375540`）均通过，推送 CI（`Tests` `#48014017269`、`Windows installer` `#48014017323`、`macOS installer` `#48014017378`）全部通过。

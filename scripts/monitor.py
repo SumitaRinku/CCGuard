@@ -573,11 +573,16 @@ def find_tun_adapters(profile, adapters):
     Matching is case-insensitive and substring-based so adapter renames between client
     versions do not break detection. On macOS, MacProbes pre-marks active IPv4/routed utun
     interfaces with `is_tun=True` so system iCloud/Continuity utun interfaces are excluded.
+    Clients also leave stale, disconnected TUNs behind (for example an abandoned
+    "Wintun Userspace Tunnel" adapter that Windows lists first), so hinted matches are
+    ordered Up before disconnected and the client's own patterns before generic hints
+    instead of trusting enumeration order.
     """
     configured = str(profile.get('tun_adapter') or '').strip().casefold()
-    hints = list(TUN_HINTS) + list(profile.get('tun_patterns') or [])
+    client_patterns = [str(item).casefold() for item in profile.get('tun_patterns') or []]
+    hints = list(TUN_HINTS) + client_patterns
     exact, hinted = [], []
-    for adapter in adapters or []:
+    for index, adapter in enumerate(adapters or []):
         if not isinstance(adapter, dict):
             continue
         name = _name(adapter)
@@ -588,10 +593,14 @@ def find_tun_adapters(profile, adapters):
             exact.append(adapter)
         elif 'is_tun' in adapter:
             if adapter.get('is_tun'):
-                hinted.append(adapter)
+                # MacProbes only marks an interface is_tun when it is active.
+                hinted.append(((0, 0, index), adapter))
         elif any(hint in haystack for hint in hints):
-            hinted.append(adapter)
-    return exact + hinted
+            up = str(adapter.get('Status') or adapter.get('status') or '').lower() == 'up'
+            owned = any(pattern in haystack for pattern in client_patterns)
+            hinted.append(((0 if up else 1, 0 if owned else 1, index), adapter))
+    hinted.sort(key=lambda pair: pair[0])
+    return exact + [adapter for _, adapter in hinted]
 
 
 def _physical(adapters, tuns=()):
