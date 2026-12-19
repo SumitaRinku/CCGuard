@@ -2,7 +2,12 @@
 
 每个版本给出主要变化与验证方式；逐次提交的细节见 git 历史。面向用户的简短更新日志在 `assets/monitor/release-notes.json`，面板“关于”页显示。
 
-## Unreleased
+## 0.11.0（2026-12-20）
+
+- Windows 与 macOS 桌面面板新增 1 小时历史、失效与降级去重时长、最近五段异常和处理入口。修复跨窗口和七天滚动保留时丢失会话起点的问题。
+- 出口页新增同一会话内的手动地址对比，同步到稳定使用检查清单。仅保留随机密钥和上次地址的带密钥摘要，失败不覆盖基准。隐藏原始网络异常中的地址和路径，拒绝越界评分。
+- 更新账号、地区和限额指引。验证覆盖离线模拟出口、状态时间线、WebView 桥接与面板逻辑。
+
 
 - 修复 TUN 自动识别被残留的断开网卡误导：Windows 上 FlClash 断开后留下的「本地连接（Wintun Userspace Tunnel）」在枚举中排在运行中的「FlClash（Meta Tunnel）」前面，`find_tun_adapters` 按枚举顺序取第一块，面板把 TUN 报成失效，尽管 TUN 已开启、默认路由也走它。现在自动识别按「Up 优先、命中客户端预设特征（`flclash`、`meta tunnel` 等）优先、枚举顺序兜底」排序；显式填写的 `proxy.tun_adapter` 仍最优先，即使它处于断开状态；macOS 由 `MacProbes` 标记的 `is_tun` 网卡仍排在最前。
 - 验证：Windows 11 用真实配置 `%LOCALAPPDATA%\CCGuard\monitor.json` 运行 `monitor.py check`：修复前 `tun_adapter` 为 fail（找到「本地连接」，状态 Disconnected），修复后为 ok（找到 FlClash，状态 Up）。`python -m unittest discover -s tests` 399 项通过（2 项跳过），`node tests/monitor-panel.cjs`、`node tests/monitor-interaction.cjs` 与 `python -m compileall -q scripts packaging tools` 通过。

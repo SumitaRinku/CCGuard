@@ -274,6 +274,18 @@ class HistoryAndDetail(Base):
         self.assertIsNone(self.api.detail('not_a_check'))
         json.dumps(detail, ensure_ascii=False)
 
+    def test_long_session_is_clipped_after_replaying_earlier_states(self):
+        self.store.state = failing_state()
+        self.api._record()
+        self.now[0] += 90000
+        for span in (3600, 86400):
+            data = self.api.timeline(span)
+            self.assertEqual(data['window'], span)
+            self.assertEqual(data['summary']['fail'], span)
+            self.assertEqual(data['summary']['degraded'], 0)
+        self.assertEqual(self.api.detail('firewall_block')['segments'],
+                         [dict(s=self.now[0] - 86400, e=self.now[0], state='fail')])
+
     def test_timeline_covers_every_check_and_only_known_spans(self):
         self.store.state = failing_state()
         self.api._record()

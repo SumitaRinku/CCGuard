@@ -235,6 +235,23 @@ function base64ToBytes(text) {
   return bytes;
 }
 
+function duration(seconds) {
+  const n = Math.floor(seconds);
+  if (seconds > 0 && n === 0) return '不足 1 秒';
+  if (n < 60) return n + ' 秒';
+  const hours = Math.floor(n / 3600);
+  const minutes = Math.floor(n / 60) % 60;
+  if (hours) return hours + ' 小时' + (minutes ? ' ' + minutes + ' 分' : '');
+  return minutes + ' 分' + (n % 60 ? ' ' + n % 60 + ' 秒' : '');
+}
+
+function exitChange(result) {
+  if (!result || !result.ok || !result.comparison) return '—';
+  const { changed, previous_at } = result.comparison;
+  if (changed == null) return '首次检测，再测可对比';
+  return (changed ? '地址已变化' : '地址相同') + '（对比 ' + clock(previous_at, true) + '）';
+}
+
 function bind() {
   const $ = id => document.getElementById(id);
   const api = () => window.pywebview.api;
@@ -390,7 +407,9 @@ function bind() {
     $('score-label').className = 'chip ' + view.cls;
     $('score-label').textContent = view.label;
     $('score-ip').textContent = view.ip;
-    $('score-time').textContent = result ? '检测于 ' + clock(result.checked_at) : '';
+    $('score-change').textContent = exitChange(result);
+    $('score-change').classList.toggle('changed', !!result?.comparison?.changed);
+    $('score-time').textContent = result ? '检测于 ' + clock(result.checked_at, true) : '';
     for (const node of document.querySelectorAll('[data-fact]')) {
       node.textContent = view.facts ? (view.facts[node.dataset.fact] || '—') : '—';
     }
@@ -641,8 +660,38 @@ function bind() {
     if (prefs.result) renderUpdate(prefs.result);
   }
 
+  let historyRequest = 0;
   async function loadHistory() {
+    const request = ++historyRequest;
     const data = await api().timeline(historyWindow);
+    if (request !== historyRequest || active !== 'history') return;
+    const { summary } = data;
+    for (const key of ['monitored', 'fail', 'degraded']) {
+      $('duration-' + key).textContent = duration(summary[key]);
+    }
+    $('duration-gap').textContent = duration(data.window - summary.monitored);
+    const incidents = $('incidents');
+    incidents.textContent = summary.recent.length ? '' :
+      (summary.monitored ? '监测期间未记录失效或降级' : '该时段暂无监测数据');
+    const labels = new Map(data.rows.map(row => [row.id, row.label]));
+    for (const item of summary.recent) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'incident';
+      const chip = document.createElement('span');
+      chip.className = 'chip ' + item.state;
+      chip.textContent = STATE_TEXT[item.state];
+      const label = document.createElement('strong');
+      label.textContent = labels.get(item.id);
+      const time = document.createElement('time');
+      time.textContent = clock(item.s, true) + ' – ' + clock(item.e, true);
+      const span = document.createElement('span');
+      span.textContent = duration(item.e - item.s);
+      button.append(chip, label, time, span, '›');
+      button.title = '查看当前状态和处理指引';
+      button.onclick = () => { select('status'); openDrawer(item.id); };
+      incidents.append(button);
+    }
     const box = $('history');
     box.textContent = '';
     for (const row of data.rows) {
@@ -659,7 +708,7 @@ function bind() {
     const axis = document.createElement('div');
     axis.className = 'axis';
     axis.innerHTML = '<span></span><div><span></span><span>现在</span></div>';
-    axis.querySelector('div span').textContent = data.window > 86400 ? '7 天前' : '24 小时前';
+    axis.querySelector(':scope > div > span').textContent = data.window > 86400 ? '7 天前' : data.window === 3600 ? '1 小时前' : '24 小时前';
     box.append(axis);
   }
 
@@ -962,7 +1011,7 @@ function bind() {
 }
 
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { stateClass, pageTitle, PAGE_TITLES, subtitleText, barBlocks, codeParts, clock, scoreView, tzView, zoneOffset, updateView, claudeView, checklistSummary, leakRiskView, firewallActionView, firewallBlockPrompt, checkClass, mergeLog, logLine, base64ToBytes, LOG_LIMIT };
+  module.exports = { duration, exitChange, stateClass, pageTitle, PAGE_TITLES, subtitleText, barBlocks, codeParts, clock, scoreView, tzView, zoneOffset, updateView, claudeView, checklistSummary, leakRiskView, firewallActionView, firewallBlockPrompt, checkClass, mergeLog, logLine, base64ToBytes, LOG_LIMIT };
 } else if (typeof window !== 'undefined') {
   if (window.pywebview && window.pywebview.api) bind();
   else window.addEventListener('pywebviewready', bind, { once: true });

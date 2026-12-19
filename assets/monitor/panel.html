@@ -68,6 +68,7 @@
         </div>
         <div class="exit-grid">
           <dl id="score-facts" class="panel facts">
+            <dt>出口变化</dt><dd id="score-change" aria-live="polite">—</dd>
             <dt>位置</dt><dd data-fact="location">—</dd>
             <dt>地区核对</dt><dd data-fact="region_check">—</dd>
             <dt>类型</dt><dd data-fact="kind">—</dd>
@@ -84,7 +85,7 @@
           </dl>
           <div class="panel steps-log">
             <h3>检测过程</h3>
-            <ol id="score-log" class="evidence"><li class="muted">点“检测”后向 1.1.1.1 和 ip.net.coffee 各发一次请求</li></ol>
+            <ol id="score-log" class="evidence"><li class="muted">点“检测”后向 1.1.1.1 查询出口，将完整出口 IP 发给 ip.net.coffee 评分。再次检测可比较地址变化。</li></ol>
           </div>
         </div>
       </div>
@@ -129,13 +130,24 @@
       <div class="inner">
         <div class="toolbar">
           <div class="segmented" role="group" aria-label="时间范围">
+            <button class="seg" data-window="3600" type="button">1 小时</button>
             <button class="seg active" data-window="86400" type="button">24 小时</button>
             <button class="seg" data-window="604800" type="button">7 天</button>
           </div>
           <span class="spacer"></span>
           <span class="legend"><i class="ok"></i>正常<i class="degraded"></i>降级<i class="fail"></i>失效<i class="unknown"></i>未知<i class="off"></i>未监测</span>
         </div>
+        <div class="panel durations">
+          <div>已监测<strong id="duration-monitored"></strong></div>
+          <div>失效<strong id="duration-fail"></strong></div>
+          <div>仅降级<strong id="duration-degraded"></strong></div>
+          <div>未监测<strong id="duration-gap"></strong></div>
+        </div>
         <div id="history" class="panel history"></div>
+        <div class="panel incidents">
+          <h3>最近异常</h3>
+          <div id="incidents"></div>
+        </div>
       </div>
     </section>
 

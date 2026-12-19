@@ -4,7 +4,7 @@
 
 # CCGuard
 
-**Lower the risk of Claude risk control: CCGuard watches proxy, TUN, routing, firewall, DNS and IPv6 and alerts you the moment protection breaks.**
+**CCGuard watches proxy, TUN, routing, firewall, DNS and IPv6 and alerts you the moment protection breaks.**
 
 <p>
   <img alt="Windows 10/11" src="https://img.shields.io/badge/Windows-10%2F11-0078D4?style=flat-square">
@@ -21,9 +21,9 @@
 
 ## What CCGuard is
 
-Claude applies risk control based on where traffic comes from. An exit IP that changes mid-session, a real IP or DNS lookup leaking around the proxy, or web traffic going out over IPv6 past the proxy all make an account look like it is in several places at once, and are common triggers.
+Network changes and proxy failures can send traffic through an unexpected route. CCGuard helps identify when local settings changed.
 
-CCGuard watches the settings on Windows and macOS that keep all traffic on one proxy exit: the proxy core, TUN, default route, default-block firewall, DNS and IPv6. When any of them breaks, the tray / menu bar icon changes colour and a notification appears; open the card to see why and how to fix it. The exit score tells you whether the exit IP itself is clean.
+CCGuard watches the settings on Windows and macOS that keep all traffic on one proxy exit: the proxy core, TUN, default route, default-block firewall, DNS and IPv6. When any of them breaks, the tray / menu bar icon changes colour and a notification appears; open the card to see why and how to fix it. Run two manual checks in the same session to compare exit addresses.
 
 CCGuard never contacts Claude and does not change system settings: the 10 checks only read the local machine, so it can stay running.
 
@@ -36,13 +36,13 @@ CCGuard never contacts Claude and does not change system settings: the 10 checks
 | **One-command start** | `quickstart` detects the host, client and TUN, writes a config and opens the panel; an existing config is never overwritten |
 | **State-coloured shield** | Green ✓ ok, orange ! degraded, red ✕ fail, grey — unknown; window, tray and page title stay in sync |
 | **New UI** | WebView desktop panel (pywebview + Edge WebView2): status banner, sidebar problem count, coloured log, follows system dark mode, window sized to its content; falls back to the tkinter panel when pywebview is missing |
-| **State history** | 24-hour / 7-day timeline per check, with unmonitored time shown separately; stored in `history.jsonl` next to the config, check ids and states only, kept for 7 days |
+| **State history** | 1-hour, 24-hour and 7-day timelines with outage durations and clickable incidents; stored in `history.jsonl` next to the config, check ids and states only, kept for 7 days |
 | **Fix guidance** | Click any check card to see what it checks, the steps for the current result, its last 24 hours and the result code |
 | **Detection log** | Every check records which system query it read, what it saw and why it reached its state; listed under "检测过程" in the card detail, without IP addresses or file paths. See [how checks work](docs/monitor.md#principles) |
 | **Exit score** | On the \"出口\" page, see the current exit IP's trust score, type (residential / datacenter), location and a region cross-check, network and provider, each risk flag, abuse score, reverse DNS, RPKI, exit vs local time zone, and the Cloudflare edge, from [ip.net.coffee](https://ip.net.coffee/claude/); open the full check page in your browser. The check never contacts Claude; see [exit score](docs/monitor.md#exit-score) |
 | **Claude background warning** | The Claude desktop app (MSIX) keeps running and online after its window is closed. The panel header and the "Claude" page show whether it is running, whether it has a window and how many Claude Code sessions it hosts, and can end all of its processes and stop its background service CoworkVMService. Reads process and service status only; never contacts Claude. Use the desktop app rather than the Claude Code CLI |
 | **Claude autostart** | Finds Claude's app startup task (StartupTask), registry Run values and Startup-folder shortcuts; enabled ones can be turned off from the panel, the same as \"Disable\" in Task Manager |
-| **Claude Code checklist** | 13 items based on [ip.net.coffee's guide to using Claude Code reliably](https://ip.net.coffee/claude/claudecode.html) and browser/client fingerprinting signals: exit IP, time-zone consistency, TLS fingerprint, DNS, IPv6, rule coverage (including `claude.com` and no `REJECT` rules) and order, keep-alive, stable client environment and more. Items that local checks, the exit score and the proxy config can answer are judged automatically; the rest come with how to check them yourself |
+| **Claude Code checklist** | 13 items based on [ip.net.coffee's guide to using Claude Code reliably](https://ip.net.coffee/claude/claudecode.html): exit IP, time-zone consistency, TLS fingerprint, DNS, IPv6, rule coverage (including `claude.com` and no `REJECT` rules) and order, keep-alive, usage limits and account security and more. Items that local checks, the exit score and the proxy config can answer are judged automatically; the rest come with how to check them yourself |
 | **Window + tray + web** | WebView panel (default) / tkinter panel (fallback), tray notifications, local `127.0.0.1` web page as an alternative |
 | **System notifications** | Any check turning to failed is announced at once (no cooldown); degraded is rate-limited; recovery is announced; a crashed monitor, unreadable system state or stalled monitoring are announced too; can be paused |
 | **Optional autostart** | A per-user Startup shortcut opens the panel hidden in the tray at login; off by default |
@@ -66,7 +66,7 @@ CCGuard never contacts Claude and does not change system settings: the 10 checks
 | Adapter DNS | The adapter DNS has been reset to the ISP's servers |
 | System IPv6 | Web traffic goes out over IPv6 directly, past an IPv4-only exit |
 
-The exit score covers the last piece: a datacenter IP, an IP flagged as VPN / proxy, or one in a region Claude does not serve carries more risk even when every local setting is correct.
+A third-party IP score cannot predict account restrictions. Check [supported locations](https://support.claude.com/en/articles/8461763-where-can-i-access-claude) and [official guidance on appeals](https://support.claude.com/en/articles/8241253-safeguards-warnings-and-appeals).
 
 **CCGuard itself**: monitoring reads the local machine only (toggling the Windows Firewall default outbound policy only runs when you explicitly click it, and switching to Allow requires Claude to be closed); monitoring stays offline, and the exit score and update check go online only when you click them (or via the daily update check), never contacting Claude; state, logs and notifications contain no IP addresses or file paths; autostart is off by default.
 

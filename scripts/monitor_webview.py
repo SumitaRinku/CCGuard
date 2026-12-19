@@ -30,7 +30,7 @@ PAGE_FONT_PREFIXES = ('Anthropic Serif', 'Anthropic Mono')
 PAGE_FONT_LIMIT = 4 * 1024 * 1024
 INSTALL_HINT = 'python -m pip install pywebview'
 DAY = 86400
-HISTORY_WINDOWS = (DAY, 7 * DAY)
+HISTORY_WINDOWS = (3600, DAY, 7 * DAY)
 
 
 def set_native_icon(window, state_name):
@@ -205,7 +205,7 @@ class PanelApi:
         self._update = None
         self._update_check = update_check or app_update.check
         self._update_lock = threading.Lock()
-        self._score_check = score_check or ip_score.check
+        self._score_check = score_check or ip_score.ExitSession().check
         self._open_url = open_url
         self._ip = None
         self._ip_lock = threading.Lock()
@@ -251,10 +251,11 @@ class PanelApi:
         if self._history is not None and state.get('checked_at'):
             self._history.record(engine.states_of(state))
 
-    def _records(self, window):
+    def _records(self):
         if self._history is None:
             return []
-        return self._history.snapshot(self._clock() - window)
+        # Clip segments only after replaying the session start and earlier transitions.
+        return self._history.snapshot()
 
     # ---- called from the page ----
     def snapshot(self, since=0):
@@ -296,7 +297,7 @@ class PanelApi:
         row = next((item for item in shared.build_rows(state) if item['id'] == check_id),
                    {'id': check_id, 'label': shared.LABELS[check_id], 'state': 'unknown', 'code': '—'})
         raw = next((item for item in state.get('checks', []) if item.get('id') == check_id), {})
-        records = self._records(DAY)
+        records = self._records()
         now = self._clock()
         return dict(row_view(row), **monitor_guide.guide(check_id, row['state'], row['code']),
                     source=raw.get('source', ''), evidence=list(raw.get('evidence') or []),
@@ -309,8 +310,8 @@ class PanelApi:
         # `window` would shadow the global and break the call.
         span = int(span) if int(span or 0) in HISTORY_WINDOWS else DAY
         now = self._clock()
-        segments = monitor_history.timeline(self._records(span), now, span, engine.CHECK_IDS)
-        return {'now': now, 'window': span,
+        segments = monitor_history.timeline(self._records(), now, span, engine.CHECK_IDS)
+        return {'now': now, 'window': span, 'summary': monitor_history.incident_summary(segments),
                 'rows': [{'id': check_id, 'label': shared.LABELS[check_id], 'segments': segments[check_id]}
                          for check_id in engine.CHECK_IDS]}
 
@@ -333,9 +334,9 @@ class PanelApi:
             return {'busy': True}
         try:
             result = self._score_check()
+            self._ip = result
         finally:
             self._ip_lock.release()
-        self._ip = result
         if result.get('ok'):
             self._note('出口', '信任分 %s（%s）' % (result['score'], result['label']), result['level'])
         else:

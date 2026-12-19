@@ -156,4 +156,15 @@ assert.equal(panel.logLine({time: '12:00:00', kind: '状态', text: 'x'}), '12:0
 assert.deepEqual(Array.from(panel.base64ToBytes(Buffer.from([0, 1, 254, 255]).toString('base64'))), [0, 1, 254, 255]);
 assert.equal(panel.LOG_LIMIT, 300);
 
+assert.equal(panel.duration(0), '0 秒');
+assert.equal(panel.duration(0.2), '不足 1 秒');
+assert.equal(panel.duration(75), '1 分 15 秒');
+assert.equal(panel.duration(90000), '25 小时');
+assert.equal(panel.exitChange({ok: false}), '—');
+assert.match(panel.exitChange({ok: true, comparison: {changed: null}}), /首次检测/);
+for (const changed of [true, false]) {
+  assert.match(panel.exitChange({ok: true, comparison: {changed, previous_at: 100}}),
+    changed ? /地址已变化/ : /地址相同/);
+}
+
 console.log('monitor-panel: ok');

@@ -48,6 +48,10 @@ class Store(unittest.TestCase):
         kinds = [item.get('e') or item['id'] for item in self.lines()]
         self.assertEqual(kinds, ['start', 'a', 'b', 'b', 'beat', 'stop'])
 
+    def test_parse_ignores_nonfinite_times_and_mixed_event_fields(self):
+        lines = ['{"t":NaN,"e":"start"}', '{"t":1,"e":"beat","id":"a"}', '{"t":2,"id":"a","s":"invalid"}']
+        self.assertEqual(history.parse(lines), [{'t': 1, 'e': 'beat'}])
+
     def test_only_ids_and_states_are_stored(self):
         log = history.History(self.path, clock=self.clock).open()
         log.record({'tun_adapter': 'fail'})
@@ -65,6 +69,21 @@ class Store(unittest.TestCase):
         self.assertEqual(log.snapshot()[0], fresh)
         self.assertEqual(self.lines()[0], fresh)
         self.assertEqual(self.lines()[-1]['e'], 'start')
+
+    def test_rolling_window_preserves_unchanged_checks_and_restart_gap(self):
+        log = history.History(self.path, clock=self.clock, keep=500).open()
+        log.record({'a': 'ok', 'b': 'fail'})
+        self.clock.now += 600
+        log.record({'a': 'ok', 'b': 'fail'})
+        now = self.clock.now
+        self.assertEqual(history.timeline(log.snapshot(), now, 500, ['b'])['b'],
+                         [dict(s=now - 500, e=now, state='fail')])
+        log.close()
+        self.clock.now += 100
+        reopened = history.History(self.path, clock=self.clock, keep=500).open()
+        self.assertEqual(history.timeline(reopened.snapshot(), now + 100, 500, ['a'])['a'],
+                         [dict(s=now - 400, e=now, state='ok')])
+        self.assertTrue(all(r['t'] >= now - 400 for r in self.lines()))
 
     def test_new_session_restates_every_check(self):
         first = history.History(self.path, clock=self.clock).open()
@@ -117,6 +136,14 @@ class Timeline(unittest.TestCase):
         records = [rec(10, 'a', 'fail'), rec(20, event='start'), rec(20, 'zz', 'fail'), rec(20, 'a', 'ok')]
         segments = history.timeline(records, 30, 100, ['a'])
         self.assertEqual(segments, {'a': [{'s': 20, 'e': 30, 'state': 'ok'}]})
+
+    def test_summary_counts_overlap_once_and_excludes_gaps(self):
+        rows = {'a': [dict(s=10, e=40, state='degraded'), dict(s=40, e=60, state='fail')],
+                'b': [dict(s=20, e=50, state='fail'), dict(s=80, e=90, state='unknown')]}
+        self.assertEqual(history.incident_summary(rows, limit=1),
+                         dict(monitored=60, fail=40, degraded=10,
+                              recent=[dict(id='a', s=40, e=60, state='fail')]))
+        self.assertEqual(history.incident_summary({})['monitored'], 0)
 
     def test_last_change(self):
         records = [rec(1, 'a', 'ok'), rec(5, 'a', 'fail'), rec(9, 'b', 'ok'), rec(20, 'a', 'fail')]

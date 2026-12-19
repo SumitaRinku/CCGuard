@@ -1,6 +1,6 @@
 # 实时监测与通知（本机只读面板）
 
-目标是降低 Claude 风控风险：持续确认 Windows 与 macOS 上的流量始终走同一个代理出口，没有真实 IP、DNS 或 IPv6 泄露；任何一项失效时用托盘／菜单栏和系统通知提醒。
+在 Windows 与 macOS 上检查代理、路由、DNS 和 IPv6 配置，失效时通过托盘或菜单栏和系统通知提醒。本机检查无法证明每个连接的实际路径，也无法预测账号处置。请核对 [Claude 支持地区](https://support.claude.com/en/articles/8461763-where-can-i-access-claude) 和 [官方停用及申诉说明](https://support.claude.com/en/articles/8241253-safeguards-warnings-and-appeals)。
 
 ## 用途与边界
 
@@ -18,7 +18,7 @@
 | Python | 3.10+；核心只用标准库。WebView 面板可选依赖 pywebview（`requirements-desktop.txt`，BSD 许可），未安装时自动回退 tkinter |
 | 依赖服务 | 无；不安装系统级服务、不建计划任务；默认不写开机自启，可选开启当前用户 Startup 快捷方式（Windows）或 `~/Library/LaunchAgents` 启动代理（macOS） |
 | 界面 | `gui --ui auto`（默认）优先 WebView 桌面面板（Windows 用 Edge WebView2，macOS 用内置 WKWebView，页面 `assets/monitor/panel.*`，经 JS 桥接调用 Python，不开端口、不发网络请求），不可用时回退 tkinter 面板；`--ui web`／`--ui tk` 强制其一。另有本地网页（`serve`）备选；托盘／菜单栏通知与面板实现无关。WebView 面板启动后按状态页内容自动调整窗口尺寸，十个检查项不滚动即可全部看到 |
-| 状态历史 | 两个面板都把状态变化写入配置旁的 `history.jsonl`（只含时间、检查项 ID 和状态，以及监测开始、心跳、退出标记），启动时删除 7 天前的记录；写不进去时只在内存中保留。WebView 面板“历史”页显示 24 小时／7 天时间线，未运行监测的时段显示为“未监测” |
+| 状态历史 | 两个面板都把状态变化写入配置旁的 `history.jsonl`（只含时间、检查项 ID 和状态，以及监测开始、心跳、退出标记），启动时删除 7 天前的记录；写不进去时只在内存中保留。WebView 面板“历史”页显示 1 小时、24 小时或 7 天时间线。已监测按有记录的区间合并，包含未知状态。多项同时失效只计一次，失效与降级重叠时优先计入失效。最近异常按窗口内起点列出最多五段，点击查看该项当前状态和处理指引 |
 | 处理指引 | 点开检查卡片显示该项检查什么、当前结果代码对应的处理步骤（`monitor_guide.py`）、最近 24 小时时间线和最近一次变化；tkinter 面板弹出同样的说明和步骤，不含时间线 |
 | 字体 | Windows 安装版自带思源黑体 Noto Sans SC（SIL OFL 1.1，构建时从 google/fonts 固定提交下载并校验 SHA-256，随程序附 `OFL.txt`）；macOS 版直接使用系统自带的苹方（`PingFang SC`）与 `SF Mono`。Python 版不带字体文件，按已安装字体选；没有中文字形的 Anthropic Sans 不用于正文；英文字标用 Anthropic Serif（自备时）或 Georgia，检查码用 Anthropic Mono／`SF Mono`／`Cascadia Mono`／`Consolas`。`fonts/` 与 `assets/monitor/fonts/` 都不进 git |
 | 采集方式 | Windows：单次常驻 PowerShell 查询；macOS：`ps`、`ifconfig`、`netstat -rn -f inet`、`networksetup`、`scutil --dns` 与（权限允许时）`pfctl` |
@@ -186,7 +186,7 @@ python scripts/monitor.py notifier-status         # 查看是否已注册
 <a id="exit-score"></a>
 ## 出口评分（联网，手动）
 
-机房 IP、被标记为 VPN／代理的 IP，或位于 Claude 不提供服务地区的 IP，风控风险更高。面板“出口”页点“检测”（或命令行 `monitor.py ip-score`）时查询当前出口，只发两个请求，都走本机当前网络：
+第三方评分仅反映地址信誉。面板“出口”页点“检测”（或命令行 `monitor.py ip-score`）时查询当前出口，只发两个请求，都走本机当前网络：
 
 1. `https://1.1.1.1/cdn-cgi/trace`：Cloudflare 返回它看到的出口 IP 和接入节点。
 2. `https://ip.net.coffee/api/iprisk/<出口 IP>`：返回该 IP 的信任分、类型（住宅／机房／移动）、所在地、运营商、时区，以及 VPN／代理／Tor／滥用标记。
@@ -195,7 +195,7 @@ python scripts/monitor.py notifier-status         # 查看是否已注册
 - **评分规则与页面一致：**95 分以上“极度纯净”，80 以上“纯净”，50 以上“良好”，25 以上“中性”，更低为“可疑”；出口在中国大陆、香港、澳门、俄罗斯、朝鲜、伊朗、叙利亚、古巴、白俄罗斯、委内瑞拉时记 0 分（不可访问）。面板颜色：80 分以上绿色，50–79 橙色，其余红色。出口为 IPv6 时单独提示。
 - **发出了什么：**出口 IP 会以完整形式发给 ip.net.coffee（写在请求路径里），Cloudflare 会看到你的连接。面板、日志和命令行输出只显示前两段（如 `203.0.*.*`），结果只留在内存里，不写入历史文件。
 - **与浏览器页的差别：**这里评的是 Cloudflare 看到的出口。若代理规则让 claude.ai 走另一个节点，Claude 看到的出口可能不同；以浏览器打开的详情页为准。
-- **显示的信息**：位置；地区核对（Cloudflare 判断的地区与 IP 库国家是否一致）；类型（住宅／机房／移动）；ASN 与网络；运营商类型与名称（机房 IP 附机房名）；风险标记（VPN、代理、Tor、滥用记录、爬虫逐项）；滥用评分；反向解析（只显示域名部分，去掉含 IP 的主机名）；RPKI 路由来源校验；出口时区与本机时区（网页能读到浏览器时区，与出口不一致时容易被识别；本机时区由面板在本地读取，不发出）；Cloudflare 接入节点、TLS 与 HTTP 版本。网段（CIDR）和完整反向解析含 IP，不显示。
+- **显示的信息**：位置；地区核对（Cloudflare 判断的地区与 IP 库国家是否一致）；类型（住宅／机房／移动）；ASN 与网络；运营商类型与名称（机房 IP 附机房名）；风险标记（VPN、代理、Tor、滥用记录、爬虫逐项）；滥用评分；反向解析（只显示域名部分，去掉含 IP 的主机名）；RPKI 路由来源校验；出口时区与本机时区（本机时区由面板在本地读取，不发出）；Cloudflare 接入节点、TLS 与 HTTP 版本。网段（CIDR）和完整反向解析含 IP，不显示。
 - **检测过程**列出每个请求、返回的节点和地区、得分与标记；地区不一致时单独提示；请求失败时写明原因。
 
 <a id="claude-app"></a>
@@ -215,12 +215,12 @@ Claude 桌面版以 MSIX 包安装（包名 `Claude_pzs8sxrjxfjjc`），关掉�
 <a id="claude-code-checklist"></a>
 ## Claude Code 检查清单
 
-条目参考 [ip.net.coffee 的 Claude Code 稳定使用指南](https://ip.net.coffee/claude/claudecode.html)，结合浏览器与客户端风控指纹特征整理，共 13 项。每项写明为什么、怎么做，能判断的给出“正常／需调整／未知”，不能从本机判断的标“自查”；顶部汇总各状态数量，未测出口时提供“去检测出口”按钮，存在需调整项时支持一键展开。
+条目参考 [ip.net.coffee 的 Claude Code 稳定使用指南](https://ip.net.coffee/claude/claudecode.html)，作为本机排查参考，共 13 项。每项写明为什么、怎么做，能判断的给出“正常／需调整／未知”，不能从本机判断的标“自查”；顶部汇总各状态数量，未测出口时提供“去检测出口”按钮，存在需调整项时支持一键展开。
 
 | 项 | 依据 |
 | --- | --- |
 | 出口 IP 类型与地区 | 出口评分：住宅、无 VPN／代理标记、地区可用为正常 |
-| 出口 IP 固定 | 自查；出口评分为机房或有标记时提示 |
+| 出口 IP 固定 | 本次运行最近两次成功的手动检测以随机密钥计算地址摘要后比较，失败不覆盖基准。关闭面板进程即清空，无法观测两次采样之间的变化 |
 | 本机时区与出口一致 | 出口评分返回的 IANA 时区与本机 UTC 偏移比对 |
 | 只走 TCP | 自查（关闭节点的 UDP／QUIC） |
 | TLS 指纹 | 代理配置的 `global-client-fingerprint` 或节点的 `client-fingerprint` |
@@ -231,7 +231,7 @@ Claude 桌面版以 MSIX 包安装（包名 `Claude_pzs8sxrjxfjjc`），关掉�
 | 长连接 | `disable-keep-alive` 没有打开 |
 | 并发与使用节奏 | 自查 |
 | 网络路径短 | 出口评分：出口所在地区位于亚洲或北美为正常 |
-| 固定客户端与浏览器环境 | 自查（同设备多号切换、指纹篡改或自动化驱动风险提示） |
+| 保护账号与登录凭据 | 自查账号、会话和密钥是否共享 |
 
 只读取 Clash／Mihomo 格式的运行配置，结果里只有模式、计数、规则序号、是否缺失必需域名和是否含直连／拦截标记，不含节点名、分组名、地址和凭据。
 

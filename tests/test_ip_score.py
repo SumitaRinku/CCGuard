@@ -58,6 +58,27 @@ class Check(unittest.TestCase):
         self.assertTrue(texts[0].startswith('请求 ' + score.TRACE_URL))
         self.assertIn('信任分 96（极度纯净）', texts[-1])
 
+    def test_session_compares_hidden_octets_and_preserves_baseline_on_error(self):
+        session = score.ExitSession()
+        first = session.check(FakeHttp(), lambda: 10)
+        self.assertIsNone(first['comparison']['changed'])
+        failed = session.check(FakeHttp(risk=OSError(score.RISK_URL + IP)), lambda: 20)
+        self.assertFalse(failed['ok'])
+        self.assertNotIn(IP, json.dumps(failed))
+        trace = TRACE.replace(IP.encode(), b'203.0.113.46')
+        changed = session.check(FakeHttp(trace=(200, trace)), lambda: 30)
+        self.assertEqual(changed['ip'], first['ip'])
+        self.assertEqual(changed['comparison'], dict(changed=True, previous_at=10))
+        same = session.check(FakeHttp(trace=(200, trace)), lambda: 40)
+        self.assertEqual(same['comparison'], dict(changed=False, previous_at=30))
+        self.assertNotIn('203.0.113.46', json.dumps(same))
+        self.assertIsNone(score.ExitSession().check(FakeHttp())['comparison']['changed'])
+
+    def test_reject_invalid_scores(self):
+        for value in (-1, 101, float('inf'), float('nan')):
+            response = json.dumps(dict(RISK, trust_score=value)).encode()
+            self.assertFalse(self.run_check(FakeHttp(risk=(200, response)))['ok'])
+
     def test_full_ip_never_appears_in_the_result(self):
         body = json.dumps(self.run_check(FakeHttp()), ensure_ascii=False)
         self.assertNotIn(IP, body)

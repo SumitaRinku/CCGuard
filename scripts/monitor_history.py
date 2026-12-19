@@ -28,12 +28,64 @@ def parse(lines):
             item = json.loads(line)
         except ValueError:
             continue
-        if not isinstance(item, dict) or not isinstance(item.get('t'), (int, float)):
+        if not isinstance(item, dict) or type(item.get('t')) not in (int, float) or not 0 <= item['t'] < 253402300800:
             continue
-        if item.get('e') in ('start', 'stop', 'beat') or (
-                isinstance(item.get('id'), str) and isinstance(item.get('s'), str)):
-            records.append(item)
+        if item.get('e') in ('start', 'stop', 'beat'):
+            records.append({'t': item['t'], 'e': item['e']})
+        elif isinstance(item.get('id'), str) and item.get('s') in ('ok', 'fail', 'degraded', 'unknown'):
+            records.append({'t': item['t'], 'id': item['id'], 's': item['s']})
     return records
+
+
+def retain(records, cutoff):
+    """Carry the active session's last known states across the retention boundary."""
+    active = False
+    states = {}
+    for index, item in enumerate(records):
+        if item['t'] >= cutoff:
+            break
+        if item.get('e') in ('start', 'stop'):
+            active = item['e'] == 'start'
+            states.clear()
+        elif active and 'id' in item:
+            states[item['id']] = item['s']
+    else:
+        return []
+    tail = records[index:]
+    if not active or not states or tail[0].get('e') == 'start':
+        return tail
+    return ([{'t': cutoff, 'e': 'start'}] +
+            [{'t': cutoff, 'id': key, 's': value} for key, value in states.items()] + tail)
+
+
+def incident_summary(segments, limit=5):
+    """Count each second once, prioritising failures over degraded checks."""
+    events = []
+    incidents = []
+    for check_id, row in segments.items():
+        for part in row:
+            state = part['state']
+            if state in ('fail', 'degraded'):
+                incidents.append(dict(part, id=check_id))
+            for key, delta in (('s', 1), ('e', -1)):
+                events.append((part[key], delta, state))
+    totals = dict(monitored=0, fail=0, degraded=0)
+    active = failures = degraded = 0
+    previous = 0
+    for moment, delta, state in sorted(events):
+        elapsed = moment - previous
+        if active:
+            totals['monitored'] += elapsed
+            if failures:
+                totals['fail'] += elapsed
+            elif degraded:
+                totals['degraded'] += elapsed
+        active += delta
+        failures += delta if state == 'fail' else 0
+        degraded += delta if state == 'degraded' else 0
+        previous = moment
+    incidents.sort(key=lambda part: part['s'], reverse=True)
+    return dict(totals, recent=incidents[:limit])
 
 
 class History:
@@ -55,8 +107,8 @@ class History:
         except (OSError, UnicodeDecodeError):
             lines = []
         loaded = parse(lines)
-        self.records = [item for item in loaded if item['t'] >= now - self.keep]
-        if len(self.records) != len(lines):
+        self.records = retain(sorted(loaded, key=lambda item: item['t']), int(now) - self.keep)
+        if self.records != loaded or len(loaded) != len(lines):
             self._rewrite()
         self._append([{'t': int(now), 'e': 'start'}])
         return self
@@ -83,9 +135,9 @@ class History:
     def _append(self, items):
         with self.lock:
             self.records.extend(items)
-            cutoff = self.clock() - self.keep
+            cutoff = int(self.clock()) - self.keep
             if self.records and self.records[0]['t'] < cutoff:
-                self.records = [item for item in self.records if item['t'] >= cutoff]
+                self.records = retain(self.records, cutoff)
             self.last_write = items[-1]['t']
             if not self.writable:
                 return

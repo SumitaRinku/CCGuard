@@ -55,24 +55,24 @@ _FALLBACK_ZONES = {
 }
 
 ITEMS = [
-    ('exit_ip', '出口 IP 用住宅或 ISP 地址',
-     '风控首先看出口 IP 的类型和信誉。家宽、ISP 地址最好，原生 VPS 次之，云厂商机房段和多人共用的代理 IP 风险最高。',
-     '在“出口”页检测当前出口；类型是机房或带 VPN／代理标记时，换住宅或 ISP 出口。'),
-    ('ip_stability', '出口要稳定',
-     '家宽 IP 偶尔变化是正常现象；机房 IP 频繁切换会触发异常检测、限速和响应抖动。',
-     '用机房 IP 时固定一个出口长期使用，不要在多个节点间来回切换；关掉客户端的自动测速选节点。'),
-    ('timezone_match', '本机时区与出口一致',
-     '网页和客户端环境能直接读取本机时区（IANA 时区与 UTC 偏移），服务端会拿它与出口 IP 所在时区比对，不一致时容易触发风控。',
-     '将系统时区设为与固定出口一致，或改用与本机同一时区的代理出口。'),
+    ('exit_ip', '核对出口类型与服务地区',
+     '第三方评分描述网络地址的信誉，无法预测账号是否会被停用。出口所在地也无法证明实际所在地。',
+     '确认实际所在地受 Claude 支持，并遵守使用政策和服务条款。评分异常时先核对网络来源。'),
+    ('ip_stability', '出口地址是否变化',
+     '网络切换可能中断连接。两次检测只能比较采样时刻，无法确认期间的流量路径。',
+     '在切换网络或唤醒电脑后手动再测一次。若出现意外变化，点开历史页核对 TUN 和默认路由。'),
+    ('timezone_match', '本机与出口的时差',
+     '时差来自系统设置和 IP 地理数据库。旅行、夏令时或定位误差都可能造成差异。',
+     '核对系统时间和实际所在地。无需根据 IP 数据库修改时区。'),
     ('tcp_only', '只走 TCP，不让 UDP 漏出',
      'Claude Code 的请求是 HTTPS（TCP）。放开 UDP／QUIC 时，丢包更敏感，UDP 还可能绕过代理暴露真实 IP。',
      '在代理配置里把 Claude 相关出站限制为 TCP；浏览器里用 WebRTC 泄露检测确认没有真实 IP。'),
-    ('tls_fingerprint', 'TLS 指纹模拟浏览器',
-     '代理客户端默认的 TLS 握手和真实浏览器不同，可以据此识别出代理流量。',
-     'Clash／Mihomo 设置 global-client-fingerprint: chrome，或给节点设置 client-fingerprint: chrome。'),
+    ('tls_fingerprint', '核对 TLS 配置',
+     '这里只读取 Clash 或 Mihomo 配置中的 chrome 指纹选项，不验证实际握手或账号状态。',
+     '按客户端文档核对配置。遇到证书错误时，检查系统时间和证书链，保留证书校验。'),
     ('dns_proxy', 'DNS 走代理',
-     '连接来自海外出口、DNS 查询却发给本地运营商，这种地域不一致是常见的风控原因。',
-     '开启代理核心的 DNS 接管，使用代理内的加密 DNS（DoH），物理网卡 DNS 指向代理。'),
+     '如果系统和代理使用不同的解析路径，可能出现域名解析失败或请求绕行。',
+     '对照状态页的 DNS 接管与网卡 DNS，核对实际使用的解析器。'),
     ('ipv6_off', '关闭 IPv6',
      '代理环境下 IPv6 会让分流失效、DNS 泄露，或者多出第二个出口地址。',
      '代理核心设置 ipv6: false，同时在物理网卡上关闭 IPv6。'),
@@ -83,17 +83,17 @@ ITEMS = [
      'GEOSITE、GEOIP 一类通配规则会把 Claude 的请求分到不同出口，甚至命中直连。',
      '把 Claude 的规则放在所有通用规则之前。'),
     ('keep_alive', '保持连接复用',
-     '每次请求都重新建立 TCP + TLS 连接，延迟高，大量短连接也更像机器行为。',
-     '不要关闭代理客户端的 keep-alive（Mihomo 的 disable-keep-alive 保持 false），也不要频繁断开重连代理。'),
-    ('concurrency', '控制并发',
-     '多个 Claude Code 任务共用一个出口 IP，短时间内高并发会触发限速。',
-     '同一个出口 IP 上同时运行的任务控制在 5 个以内；需要更多时分散到多个出口。'),
-    ('network_path', '网络路径短',
-     '出口到 Anthropic 服务器的路径越短越稳定：亚洲出口到亚洲最好，到北美西海岸可以接受，绕经欧洲最差。',
-     '优先选择亚洲或北美西海岸的出口节点。'),
-    ('device_env', '固定客户端与浏览器环境',
-     '网页风控采集显卡、Canvas、音频、CPU 核数等 70 余项软硬件特征，清 Cookie、开无痕或换浏览器资料夹都不会改变指纹；桌面版和 CLI 也会保存固定设备 ID。同一设备登录多个账号或使用篡改指纹、自动化工具会触发高危标记。',
-     '固定在同一个正常浏览器或 Claude 桌面版使用同一账号；不要在同一设备上切换多个账号，不装伪造 UA／Canvas 指纹的扩展，不用自动化工具驱动浏览器。'),
+     '反复建立 TCP 和 TLS 连接会增加延迟。',
+     '核对代理客户端的 keep-alive 设置，排查意外断连。'),
+    ('concurrency', '遵守使用限额',
+     '并发任务会共享使用额度。可用额度以服务提示为准。',
+     '遇到限流时暂停重试，按照提示等待额度恢复，再分批运行任务。'),
+    ('network_path', '核对出口地区',
+     '地区来自 IP 数据库，无法据此测量延迟或确定实际路径。',
+     '如有连接问题，先查看出口页的地区核对结果，再检查本机路由。'),
+    ('device_env', '保护账号与登录凭据',
+     '共享账号、会话或密钥会让他人以你的身份发起请求。',
+     '使用自己的账号和官方客户端，不向他人提供凭据。若账号被误停，按官方帮助中心的申诉流程处理。'),
 ]
 
 
@@ -271,6 +271,8 @@ def evaluate(checks=None, exit_result=None, routing=None, local_offset=_AUTO):
 
     if not scored:
         out['exit_ip'] = ('unknown', '还没有检测出口，去“出口”页点“检测”')
+    elif exit_result.get('level') == 'fail':
+        out['exit_ip'] = ('warn', '出口评分偏低，请核对网络来源与服务地区')
     elif facts.get('kind') == '机房' or facts.get('flags'):
         out['exit_ip'] = ('warn', '当前出口是%s%s' % (facts.get('kind', '未知类型'),
                                                   '，带' + '、'.join(facts['flags']) + '标记' if facts.get('flags') else ''))
@@ -279,8 +281,14 @@ def evaluate(checks=None, exit_result=None, routing=None, local_offset=_AUTO):
     else:
         out['exit_ip'] = ('unknown', '出口类型未知（%s）' % facts.get('kind', '未知'))
 
-    out['ip_stability'] = ('warn', '当前是机房出口：固定这个出口，不要频繁切换') if scored and facts.get('kind') == '机房' \
-        else ('manual', '家宽出口偶尔变化没关系；机房出口要固定')
+    comparison = exit_result.get('comparison') if scored else None
+    if comparison and comparison.get('changed') is not None:
+        out['ip_stability'] = (('warn', '与上次成功检测相比，出口地址已变化') if comparison['changed']
+                               else ('ok', '最近两次检测的出口地址相同'))
+    elif scored and facts.get('kind') == '机房' and not comparison:
+        out['ip_stability'] = ('warn', '机房出口尚无对比数据，请再次检测')
+    else:
+        out['ip_stability'] = ('manual', '在本次运行中手动检测两次即可比较地址')
 
     resolved_local = local_offset_minutes() if local_offset is _AUTO else local_offset
     zone = str(facts.get('timezone') or '').strip()
@@ -324,7 +332,7 @@ def evaluate(checks=None, exit_result=None, routing=None, local_offset=_AUTO):
         out['rule_priority'] = ('warn', '没有 Claude 专用规则，请求由通用规则决定')
     else:
         if routing.get('claude_reject'):
-            out['claude_rules'] = ('warn', 'Claude 相关域名含 REJECT 拦截规则，会导致风控信标或请求异常')
+            out['claude_rules'] = ('warn', 'Claude 相关域名含 REJECT 拦截规则，可能影响请求')
         elif routing.get('claude_direct'):
             out['claude_rules'] = ('warn', 'Claude 规则指向 DIRECT，请求不经过代理')
         elif routing.get('missing_domains'):
@@ -342,7 +350,7 @@ def evaluate(checks=None, exit_result=None, routing=None, local_offset=_AUTO):
     else:
         out['keep_alive'] = ('warn', '配置里 disable-keep-alive 为 true') if routing['disable_keep_alive'] \
             else ('ok', 'keep-alive 保持开启')
-    out['concurrency'] = ('manual', '同一出口上同时运行的任务不超过 5 个')
+    out['concurrency'] = ('manual', '按服务提示安排任务，限流后等待恢复')
 
     code = str(facts.get('country_code') or '').upper()
     if not scored or not code:
@@ -352,9 +360,9 @@ def evaluate(checks=None, exit_result=None, routing=None, local_offset=_AUTO):
     elif code in NEAR:
         out['network_path'] = ('ok', '出口在北美（%s）' % facts.get('location', code))
     else:
-        out['network_path'] = ('warn', '出口在 %s，路径可能绕远' % facts.get('location', code))
+        out['network_path'] = ('warn', '出口在 %s，请核对地区是否符合预期' % facts.get('location', code))
 
-    out['device_env'] = ('manual', '固定单一客户端与账号，不用指纹伪装或自动化驱动')
+    out['device_env'] = ('manual', '不共享账号、会话或密钥')
 
     return [{'id': item_id, 'title': title, 'status': out[item_id][0], 'note': out[item_id][1], 'why': why, 'how': how}
             for item_id, title, why, how in ITEMS]

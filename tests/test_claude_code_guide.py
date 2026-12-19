@@ -124,6 +124,12 @@ class Evaluate(unittest.TestCase):
         for item in items:
             self.assertTrue(item['title'] and item['why'] and item['how'] and item['note'])
 
+    def test_address_comparison_takes_priority_over_network_kind(self):
+        for changed, expected in ((None, 'manual'), (True, 'warn'), (False, 'ok')):
+            sample = dict(RESIDENTIAL, comparison={'changed': changed}, facts={'kind': '机房'})
+            self.assertEqual(statuses(exit_result=sample)['ip_stability'], expected)
+        self.assertEqual(statuses(exit_result=dict(RESIDENTIAL, level='fail'))['exit_ip'], 'warn')
+
     def test_good_setup(self):
         s = statuses()
         for item_id in ('exit_ip', 'timezone_match', 'tls_fingerprint', 'dns_proxy', 'ipv6_off',

@@ -8,7 +8,9 @@ Neither request goes to Claude or Anthropic. The full browser check (including t
 claude.ai sees, DNS and WebRTC leaks) stays on https://ip.net.coffee/claude/, which the user opens
 in their own browser. Results keep only a masked IP.
 """
+import hashlib
 import ipaddress
+import secrets
 import json
 from pathlib import Path
 import re
@@ -171,7 +173,25 @@ def facts(data, trace=None):
     }
 
 
-def check(get=http_get, clock=time.time):
+class ExitSession:
+    """Only a keyed digest of the last successful address survives between manual checks."""
+    def __init__(self):
+        self._key = secrets.token_bytes(32)
+        self._previous = None
+
+    def _compare(self, address, stamp):
+        token = hashlib.blake2s(ipaddress.ip_address(address).packed, key=self._key).digest()
+        previous = self._previous
+        self._previous = (token, stamp)
+        if previous is None:
+            return {'changed': None}
+        return {'changed': token != previous[0], 'previous_at': previous[1]}
+
+    def check(self, get=http_get, clock=time.time):
+        return check(get, clock, compare=self._compare)
+
+
+def check(get=http_get, clock=time.time, compare=None):
     """Run both requests and return the result with a step-by-step log; never raises."""
     log = []
 
@@ -189,7 +209,7 @@ def check(get=http_get, clock=time.time):
         ipv6 = ':' in trace['ip']
         note('出口 IP %s，Cloudflare 节点 %s，地区 %s' % (masked, trace.get('colo', '未知'), trace.get('loc', '未知')), True)
         if ipv6:
-            note('出口是 IPv6：Claude 网页会走 IPv6，按整机 IPv4 指引关闭 IPv6', False)
+            note('本次检测使用 IPv6，请核对 IPv6 路由与预期是否一致', False)
         note('请求 ' + RISK_URL + masked + '（实际发送完整 IP），获取信任分与 IP 属性')
         status, body = get(RISK_URL + trace['ip'])
         if status != 200:
@@ -205,7 +225,7 @@ def check(get=http_get, clock=time.time):
         if code in RESTRICTED:
             score, name = 0, '不可访问'
             note('出口位于%s，Claude 不提供服务，按页面规则记 0 分' % RESTRICTED[code], False)
-        elif isinstance(raw, (int, float)) and not isinstance(raw, bool):
+        elif isinstance(raw, (int, float)) and not isinstance(raw, bool) and 0 <= raw <= 100:
             score = int(round(raw))
             name = label(score)
             note('信任分 %d（%s）' % (score, name), score >= 80)
@@ -217,8 +237,11 @@ def check(get=http_get, clock=time.time):
             note('标记：' + '、'.join(result['facts']['flags']), False)
         if result['facts']['region_check'].startswith('不一致'):
             note('地区' + result['facts']['region_check'], False)
+        if compare:
+            result['comparison'] = compare(trace['ip'], result['checked_at'])
     except (ScoreError, urllib.error.URLError, OSError, ValueError) as error:
-        reason = getattr(error, 'reason', None) or error
-        result['error'] = str(reason)
+        # Transport errors can include full request URLs or certificate paths.
+        reason = str(error) if isinstance(error, ScoreError) else '网络请求失败，请检查连接后重试'
+        result['error'] = reason
         note('检测失败：%s' % reason, False)
     return result
