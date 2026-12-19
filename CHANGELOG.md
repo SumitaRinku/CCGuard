@@ -4,6 +4,11 @@
 
 ## 0.11.0（2026-12-20）
 
+- 已发布 [v0.11.0](https://github.com/SumitaRinku/CCGuard/releases/tag/v0.11.0)（提交 `c529951`）。下载后核对发布清单及 GitHub 资产摘要，均一致。
+  - `CCGuard-Setup-0.11.0.exe` SHA-256 `403bbaa53fcfe7875c3b11feaae8f17b2ad2ae2a518e47f17c0a9aadfda41ce6`
+  - `CCGuard-0.11.0-macOS-arm64.dmg` SHA-256 `ff5c027d12a61c4e8d49fc073e557cebf4b917c3c64e4874a9a9b27b32913141`
+- 推送验证通过：Tests #50503173159、Windows installer #50503173208、macOS installer #50503173256。标签测试 #50503339779 与发布构建 Windows #50503339960、macOS #50503339880 通过。
+
 - Windows 与 macOS 桌面面板新增 1 小时历史、失效与降级去重时长、最近五段异常和处理入口。修复跨窗口和七天滚动保留时丢失会话起点的问题。
 - 出口页新增同一会话内的手动地址对比，同步到稳定使用检查清单。仅保留随机密钥和上次地址的带密钥摘要，失败不覆盖基准。隐藏原始网络异常中的地址和路径，拒绝越界评分。
 - 更新账号、地区和限额指引。验证覆盖离线模拟出口、状态时间线、WebView 桥接与面板逻辑。
